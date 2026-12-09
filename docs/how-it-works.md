@@ -43,6 +43,7 @@ Herdr app ── mods (JS) ──exec──▶ tether (Python) ──▶ herdr-a
 | `settings` | the settings registry and `tether config` |
 | `backups` | backup, restore, export, import, undelete |
 | `doctor` | `tether doctor`, including whether Herdr offers the commands and `ls` fields tether uses (`herdr.contract_problems`: no version comparison) |
+| `update` | the update check (`status`: one redirect lookup of the latest release, cached a day in `update.json`) and `tether update` (downloads the release's `get.sh` and runs it, with no terminal and `HERDR_ALLOW_RUNNING=1`) |
 | `usage` | the local usage log (`record`, `tether stats`): counts, timings and outcomes only; `record` drops any field that is not a number, a boolean or a short token |
 | `cli` | `main()`: the command table, and the `--help` text |
 
@@ -235,6 +236,20 @@ environment variable overrides it. The popup (`tether-settings`) renders bools a
 a setting whose source is `env`, and offers "Reset to the default" for one that is in `config.json`. `default_agent` is read by
 `tether-new-space` (the + dialog).
 
+## Updates
+
+`update.status()` is the only network call tether makes itself: it opens `https://github.com/s4moore/tether/releases/latest` and reads the address
+GitHub redirects to (`.../releases/tag/vX.Y.Z`), so there is no API, no token and no rate limit, and nothing but the request itself leaves the machine.
+The answer is cached in `update.json` for a day (`CHECK_EVERY`); after a failed look it waits an hour (`RETRY_AFTER`), and with `update_check` off it
+never looks unless asked (`--now`). Versions compare as number tuples. `tether-spaces` polls `tether update --check --json` hourly, which costs
+nothing when the cache is fresh, and shows the blue dot when `available` is true.
+
+`tether update` (what the Update button runs, with `-y --json`) downloads the *release's own* `get.sh`, so the checksum check of the one-line
+install is the only install path, and runs it with `TETHER_VERSION` set to the version it just looked up, with no controlling terminal (so the
+installer's questions answer "no") and with `HERDR_ALLOW_RUNNING=1`: the installer refuses a running Herdr because it rewrites one key of
+`shared.json`, which on an update already has its value. It compares the `tether-*` mod folders before and after and reports `restart` if
+a new one appeared (a running Herdr only reloads mods it already knows).
+
 ## Context store
 
 `tether context` is a small tree of plain files, read by agents on demand, built so a lookup costs the same however much is
@@ -335,6 +350,8 @@ The space and tab menus keep Herdr's own menu look (they are copies of its `menu
 | `tether-new-space` (Import from a file…) | Herdr's `pickFiles`; `tether import <file> --json`; `tether open --id <id> -y` | `id`, `name`, `sessions` |
 | `tether-history` | `tether list --json`; `tether open --id <id> -y`; `tether delete --id <id> -y` (the trash icon) | `closed`, `last_used`, `name`, `forked_from`, `links[].agent/transcript/recoverable` |
 | `tether-settings` | `tether config --json`; `tether config set <key> <value\|default>` | `key group label help type choices default value source env editable privacy` |
+| `tether-spaces` (blue dot) | `tether update --check --json` at start and then hourly (the command itself asks GitHub at most once a day) | `available latest current` |
+| `tether-settings` (Updates) | `tether update --check --now --json` (Check now); `tether update -y --json` (Update) | `current latest available error notes`; `ok to restart output` |
 | `tether-new-space` (default agent) | `tether config get default_agent` | one word |
 | `tether-settings` (share view, `props.mode = "share"`) | `tether stats --export --json` (the text that would be written, nothing saved); `tether stats --export -y -o <folder>` after you choose a folder | the summary JSON; `wrote <path>` |
 | `tether-context` | `tether context list --json` (topics, about, facts with `line`, `date`, `source`, `auto`); `tether context remove <topic> --line N` | `topic about facts[].line/fact/date/source/auto` |

@@ -1,6 +1,6 @@
 // tether settings: the defaults kept in tether's config.json, as switches and choices. Opened by the gear in the
-// tether-spaces header. It only calls `tether config --json` (what to show) and `tether config set <key> <value>`
-// (see `tether --help`). A setting that an environment variable overrides is shown as such and cannot be changed
+// tether-spaces header. It only calls `tether config --json` (what to show), `tether config set <key> <value>` and, for
+// the Updates group, `tether update --check [--now] --json` and `tether update -y --json` (see `tether --help`). A setting that an environment variable overrides is shown as such and cannot be changed
 // here. Changes apply to the next agent you start or the next background run. Esc closes.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -26,6 +26,17 @@ const section = (t, text) => div().px(6).pt(10).pb(2).flex_none().text_size(11).
 const card = (t, rows) => v_flex().flex_none().rounded(10).border_1().border_color(t.border).bg(t.background)
   .children(rows.flatMap((r, i) => (i ? [div().h(1).w_full().bg(t.border), r] : [r])));
 
+// A small button: filled when primary, greyed out when not enabled.
+const pill = (t, id, text, primary, enabled, onClick) => div().id(id).flex_none().h(26).px(11).flex().items_center().justify_center().rounded(8).border_1()
+  .border_color(primary && enabled ? t.solid : t.border).bg(primary && enabled ? t.solid : t.background).text_size(12).font_medium()
+  .text_color(primary && enabled ? t.solid_foreground : (enabled ? t.foreground : t.dim))
+  .when(enabled, (el) => el.cursor_pointer().hover((s) => s.opacity(0.85)).on_click(onClick)).child(text);
+const sinceText = (epoch) => {
+  if (!epoch) return null;
+  const m = Math.max(0, Math.round((Date.now() / 1000 - epoch) / 60));
+  return m < 2 ? "just now" : m < 90 ? `${m} minutes ago` : m < 2880 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago`;
+};
+
 export default class Settings extends View {
   init(_props, cx) {
     this.shareMode = props()?.mode === "share"; // the "Share a usage summary" view of this popup
@@ -34,9 +45,51 @@ export default class Settings extends View {
     this.rows = null; // null: loading
     this.error = null;
     this.busy = false;
+    this.upd = null; // Updates group: the answer of `tether update --check --json`
+    this.updating = false; // an update (or a "Check now") is running
+    this.updNote = null; // what the last update said
     this.handle = cx.focus_handle();
     if (this.shareMode) this.loadSummary(cx);
-    else this.load(cx);
+    else { this.load(cx); this.loadUpdate(cx, false); }
+  }
+
+  // Updates group: is there a newer release? (tether asks github.com at most once a day; "Check now" asks right away.)
+  loadUpdate(cx, now) {
+    if (now) { this.updating = true; this.updNote = null; cx.notify(); }
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec(TETHER(), ["update", "--check", ...(now ? ["--now"] : []), "--json"], { timeout: 30000 });
+        if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim().replace(/^tether: /, "") || `exit ${r.code}`);
+        this.upd = JSON.parse(r.stdout);
+      } catch (e) {
+        this.upd = { error: String(e?.message ?? e).slice(0, 200) };
+      }
+      this.updating = false;
+      cx.notify();
+    });
+  }
+
+  // Install the newest release (the same checksum-verified install as the one-line command), then say whether Herdr needs a restart.
+  installUpdate(cx) {
+    if (this.updating) return;
+    this.updating = true;
+    this.updNote = "Installing…";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec(TETHER(), ["update", "-y", "--json"], { timeout: 600000 });
+        let out = null;
+        try { out = JSON.parse(r.stdout); } catch { /* not JSON: the message is in stderr */ }
+        if (r.code !== 0 || !out?.ok) throw new Error(((out?.output ?? r.stderr ?? r.stdout) || "").trim().split("\n").slice(-3).join(" ").replace(/^tether: /, "") || `exit ${r.code}`);
+        this.updNote = out.restart ? `Updated to ${out.to}. Restart Herdr to load the new windows.` : `Updated to ${out.to}. Open a window again to use it.`;
+        notify({ title: "tether updated", body: this.updNote, level: "success" });
+      } catch (e) {
+        this.updNote = `The update failed: ${String(e?.message ?? e).slice(0, 240)}`;
+        notify({ title: "tether was not updated", body: this.updNote, level: "error" });
+      }
+      this.updating = false;
+      this.loadUpdate(cx, false);
+    });
   }
 
   // Share view: show exactly what `tether stats --export` would write, before anything is saved.
@@ -152,6 +205,26 @@ export default class Settings extends View {
         .child(button("sh-save", "Save…", true, Boolean(this.summary) && idle, (_e, cx) => this.saveSummary(cx))));
   }
 
+  // The first row of the Updates group: the installed version, whether a newer one is out, and the buttons.
+  updatesRow(t) {
+    const u = this.upd;
+    const busy = this.updating;
+    const title = !u ? "Checking for a new version…" : u.available ? `tether ${u.latest} is available` : u.latest ? `tether ${u.current} is up to date` : `tether ${u.current ?? ""}`;
+    const checked = sinceText(u?.checked);
+    const detail = this.updNote
+      ?? (u?.error ? `Could not check: ${u.error}` : u?.available ? `You have ${u.current}. Updating installs the new release and keeps your links, backups and facts.` : checked ? `Last checked ${checked}.` : "Not checked yet.");
+    return h_flex().id("st-updates").px(14).py(11).gap(14).items_center()
+      .child(v_flex().flex_1().min_w(0).gap(3)
+        .child(h_flex().gap(8).items_center()
+          .child(div().text_size(13).text_color(t.foreground).child(title))
+          .when(Boolean(u?.available), (el) => el.child(div().flex_none().size(7).rounded(4).bg(t.ansi4))))
+        .child(div().text_size(11.5).text_color(this.updNote?.startsWith("The update failed") ? t.blocked : t.dim).child(detail)))
+      .child(h_flex().flex_none().gap(6)
+        .child(pill(t, "up-check", "Check now", false, !busy, (_e, cx) => this.loadUpdate(cx, true)))
+        .when(Boolean(u?.available && u?.notes), (el) => el.child(pill(t, "up-notes", "What's new", false, true, () => exec("/usr/bin/open", [u.notes]).catch(() => {}))))
+        .when(Boolean(u?.available), (el) => el.child(pill(t, "up-install", busy ? "Updating…" : "Update", true, !busy, (_e, cx) => this.installUpdate(cx)))));
+  }
+
   render() {
     if (this.shareMode) return this.renderShare();
     const t = theme();
@@ -190,11 +263,12 @@ export default class Settings extends View {
         .when(rows !== null && Boolean(this.error), (el) => el.child(div().p(10).text_size(12).text_color(t.blocked).child(`Could not read tether: ${this.error}`)))
         .children(groups.flatMap((g) => {
           const action = ACTIONS[g.name];
+          if (g.name === "Updates") g.rows = [{ updates: true }, ...g.rows];
           return [action ? h_flex().items_center().flex_none().child(div().flex_1().child(section(t, g.name)))
             .child(div().id(`st-action-${g.name}`).flex_none().mr(6).mt(8).mb(4).h(22).px(8).flex().items_center().rounded(6).border_1().border_color(t.border).text_size(11).text_color(t.dim)
               .cursor_pointer().hover((s) => s.text_color(t.foreground).bg(t.hover))
               .on_click(() => { closeOverlay(props().overlay); openOverlay(action.open); }).child(action.text))
-            : section(t, g.name), card(t, g.rows.map(line))];
+            : section(t, g.name), card(t, g.rows.map((r) => (r.updates ? this.updatesRow(t) : line(r))))];
         })));
   }
 }

@@ -23,7 +23,7 @@ curl -fsSL https://raw.githubusercontent.com/s4moore/tether/main/get.sh | sh
 ```
 
 Quit Herdr first. The script downloads the release, **checks it against the published SHA-256**, and runs the installer. For a specific
-version: `curl -fsSL .../get.sh | TETHER_VERSION=0.5.5 sh`.
+version: `curl -fsSL .../get.sh | TETHER_VERSION=0.6.0 sh`.
 
 **Rather read it first?** Piping a script into a shell asks you to trust it. Read [`get.sh`](get.sh) and `install.sh`, or:
 
@@ -40,7 +40,7 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 
 Start Herdr, and in a space run `tether status`. `tether doctor` checks the whole setup and says how to fix each problem. The installer
 only touches the files [listed here](docs/install.md#what-the-installer-changes), backs up what it replaces, and puts everything back if a
-mod does not load. Upgrade: quit Herdr and run the same line again. Uninstall: `curl -fsSL .../get.sh | sh -s -- --uninstall`
+mod does not load. Upgrade: a blue dot appears on the gear when a new version is out; open Settings → Updates and press **Update** (or run `tether update`, or run the line above again). Uninstall: `curl -fsSL .../get.sh | sh -s -- --uninstall`
 (your links and backups are kept).
 
 **Developed and tried with** Herdr 0.1.16 to 0.1.18, macOS, Python 3.9, Claude Code 2.1. tether does not compare version numbers: the
@@ -56,6 +56,7 @@ tether open <space>  restore a space after a restart
 tether search <words>  find a conversation by what was said in it
 tether backup        copy every linked conversation to the backup folder
 tether doctor        check the install and say how to fix each problem
+tether update        install the newest release (`tether update --check` just looks)
 ```
 
 In the Herdr sidebar, press **+** for a new space with an agent session, the **magnifier** to search, the **archive** button for backups
@@ -64,7 +65,9 @@ and the **gear** for settings. Everything else is a right-click on a space or a 
 
 ## Privacy and safety
 
-- **Everything is local.** tether has no server and sends nothing anywhere itself.
+- **Everything is local.** tether has no server and sends nothing about you anywhere. The one network call of its own is the update check:
+  once a day it asks github.com for the address of the latest release (no version, no identifier; GitHub sees your IP address, as with any request).
+  Turn it off with `tether config set update_check off`.
 - **Some features send conversation text to an agent, only when you use them.** *Search with AI* (`tether search --rank` / `--deep`: your
   search text first, to widen it into related words, then short digests of the best candidates) and
   *Learn from this space* run your own `claude` (or `copilot`) as you, with your account, on short digests or the text of conversations. Only

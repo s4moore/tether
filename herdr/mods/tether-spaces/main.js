@@ -85,6 +85,23 @@ export default class Spaces extends View {
     cx.timer.every(30000, adopt);
     adopt();
     this.touchActive();
+    // A newer tether release? tether asks github.com at most once a day (a setting, on by default) and keeps the answer, so
+    // asking it every ten minutes is cheap. The blue dot on the gear says so; Settings has the Update button.
+    this.update = null; // { available, latest, current } from `tether update --check --json`
+    this.checkUpdate(cx);
+    cx.timer.every(600000, (cx) => this.checkUpdate(cx));
+  }
+
+  checkUpdate(cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec(TETHER(), ["update", "--check", "--json"], { timeout: 30000 });
+        this.update = r.code === 0 ? JSON.parse(r.stdout) : null;
+      } catch {
+        this.update = null;
+      }
+      cx.notify();
+    });
   }
 
   touchActive() {
@@ -533,8 +550,9 @@ export default class Spaces extends View {
         .when(!collapsed, el => el.child("Spaces"))
         .child(h_flex().flex_none().items_center().gap(collapsed ? 0 : 2)
           .when(!collapsed, el => el.child(div().id("tether-settings").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
-            .tooltip("tether settings: defaults for backups, learning, models and the + button")
-            .on_click(() => this.settings()).child(svg("mods/workspace-chrome/settings.svg").size(14))))
+            .tooltip(this.update?.available ? `tether ${this.update.latest} is available (you have ${this.update.current}): open Settings to update` : "tether settings: defaults for backups, learning, models and the + button")
+            .on_click(() => this.settings()).child(svg("mods/workspace-chrome/settings.svg").size(14))
+            .when(Boolean(this.update?.available), el => el.relative().child(div().absolute().right(3).top(3).size(7).rounded(4).border_1().border_color(t.chrome).bg(t.ansi4)))))
           .when(!collapsed, el => el.child(div().id("tether-search").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
             .tooltip("Search conversations: describe what you remember")
             .on_click(() => this.search()).child(svg("mods/workspace-chrome/search.svg").size(14))))

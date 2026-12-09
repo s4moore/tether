@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/s4moore/tether/main/get.sh | sh
 
 Quit Herdr first: it rewrites its `shared.json` when it quits, and the installer refuses to run while it is
 open. The script downloads the release tarball, **checks it against the published SHA-256**, and runs the
-installer from it. For a specific version: `curl -fsSL .../get.sh | TETHER_VERSION=0.5.5 sh`.
+installer from it. For a specific version: `curl -fsSL .../get.sh | TETHER_VERSION=0.6.0 sh`.
 
 **Prefer to read it first?** Piping a script into a shell asks you to trust it. Either read `get.sh`
 ([source](../get.sh)) and `install.sh`, or do it by hand:
@@ -68,8 +68,17 @@ answer ahead of time with `TETHER_AUTO_BACKUP=yes` and `CLAUDE_RETENTION_DAYS=36
 should see the space name and what is linked (or "nothing linked yet"). `tether claude` starts a session that
 the same command resumes later. `tether doctor` checks the whole setup and says how to fix each problem.
 
-**Upgrade.** Quit Herdr, run the install line again (or `git pull` and `./install.sh`). Your links and
-conversation backups are not touched.
+**Upgrade.** In Herdr: when a new release is out, the **gear** gets a blue dot; open it, go to *Updates* and press **Update**. From a terminal:
+`tether update` (`tether update --check` only looks; `-y` skips the question). Both download the release's `get.sh` and run it, so it is the
+same checksum-verified install as the one-line command, and it works while Herdr is running (it says so if a new window was added and Herdr
+needs a restart to show it). Or quit Herdr, run the install line again, or `git pull` and `./install.sh`. Your links and conversation backups are
+not touched.
+
+**The update check.** Once a day, tether asks github.com for the address of the latest release (an anonymous request: no version, no
+identifier, nothing about you; GitHub sees your IP address like any server). The answer is kept in `~/.local/state/tether/update.json`. Off:
+`tether config set update_check off` (or `TETHER_UPDATE_CHECK=0`, or the switch in Settings); `tether update --check --now` still looks when you ask.
+Why running Herdr is fine for an update: the installer normally refuses because it rewrites one key of Herdr's `shared.json`, and on an update
+that key already has its value.
 
 **Uninstall.** Quit Herdr, then:
 

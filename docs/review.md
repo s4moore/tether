@@ -117,6 +117,13 @@ Why tether is built the way it is, what has been checked, and where it can let y
   not automated. Overlay sizes are estimates; adjust `POPUP_HEIGHT` / `DIALOG_HEIGHT` in `tether-backups/main.js` and the sizes
   passed to `openOverlay` if anything is clipped.
 
+## Updates
+
+- **One network call, anonymous, on by default, switchable.** The update check reads where GitHub's `/releases/latest` redirects: no version or identifier is sent.
+  The privacy section of the README states it and `update_check` turns it off.
+- **Updating reuses `get.sh`** rather than a second installer, so the checksum is always checked; the cost is that it trusts GitHub's release assets, as the one-line install does.
+- **Updating under a running Herdr** is allowed (the installer's refusal exists because of `shared.json`, whose tether key an update does not change). A *new* mod folder still needs a Herdr restart; the command says so.
+
 ## Known limitations
 
 1. **Closed spaces come back with agent tabs only.** Plain shells (a dev server tab), splits and layout are not stored.

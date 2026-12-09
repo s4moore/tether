@@ -17,6 +17,7 @@ Environment variables override them.
 | `context_auto_accept` | `TETHER_CONTEXT_AUTO_ACCEPT` (`1`/`0`) | background learning saves plain facts about topics you already have without review: off by default. Never a command, link, backtick, secret-looking text or new topic (those still wait for you). The review window lists what it added, each with Undo (`tether context recent`, `tether context undo --only N`) |
 | `context_agent` | `TETHER_CONTEXT_AGENT` | which agent does the learning, for *Learn from this space* and background learning alike: `claude` (default) or `copilot` (headless, no tools; its model ids are mapped from the model below) |
 | `context_model` | `TETHER_CONTEXT_MODEL` | model for learning: *Learn from this space* (`tether context learn`) and background learning (default `haiku`; `--model` on the command overrides it once) |
+| `update_check` | `TETHER_UPDATE_CHECK` (`1`/`0`) | look for a new tether release once a day and show a blue dot on the gear: on by default (see [Installing](install.md#check-it-worked-upgrade-uninstall)). `TETHER_UPDATE_URL` and `TETHER_UPDATE_GET_URL` point the check and the installer somewhere else, for testing |
 | `usage_log` | `TETHER_USAGE_LOG` (`1`/`0`) | the local usage log (see below): on by default |
 | `home_dir` | `TETHER_HOME_DIR` | folder where new agents start when you are in your home folder (`tether config home_dir`) |
 | `search_model` | `TETHER_SEARCH_MODEL` | Claude model for the AI steps of `tether search` (default `sonnet`) |

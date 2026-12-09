@@ -6,7 +6,7 @@ import sys
 
 from tetherlib.core import AGENTS, TetherError, config_path, env, load_config, save_config
 
-from tetherlib import ai, backups, context, usage
+from tetherlib import ai, backups, context, update, usage
 
 
 DEFAULT_HOME_DIR = "~/.local/share/tether/home"
@@ -35,6 +35,8 @@ FALSY = ("0", "no", "false", "off")
 
 # Every setting tether keeps in config.json, for `tether config` and the settings popup: key, how it is shown, what it is.
 SETTINGS = (
+    {"key": "update_check", "group": "Updates", "label": "Look for new versions", "type": "bool", "default": True, "env": "UPDATE_CHECK",
+     "help": "Once a day, asks github.com whether a newer tether has been released (nothing about you is sent) and shows a blue dot on the gear."},
     {"key": "default_agent", "group": "New spaces", "label": "Agent for the + button", "type": "choice", "choices": list(AGENTS),
      "default": "claude", "env": "DEFAULT_AGENT", "help": "What a new space starts with when you press +."},
     {"key": "auto", "group": "Conversations", "label": "Back up conversations automatically", "type": "bool", "default": False,
@@ -78,6 +80,8 @@ def setting_row(spec, cfg):
         value = context.context_auto_on()
     elif key == "usage_log":
         value = usage.enabled()
+    elif key == "update_check":
+        value = update.enabled()
     elif key == "context_auto_accept":
         value = context.context_auto_accept_on()
     elif key == "context_agent":
