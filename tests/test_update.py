@@ -157,24 +157,44 @@ class UpdateInstall(TetherTestCase):
             f.write(path + "\n")
         return path
 
-    def test_an_install_from_a_clone_is_never_replaced_by_an_update_unless_forced(self):
+    def test_an_install_from_a_clone_is_warned_about_and_then_updated_like_any_other(self):
         clone = self.mark_clone()
-        out, run, code = self.run_update("-y")
-        self.assertIn(clone, str(code))
-        self.assertIn("--force", str(code))
-        run.assert_not_called()
-        out, run, code = self.run_update("-y", "--force")
+        with mock.patch.object(update, "clone_dirty", return_value=True):
+            out, run, code = self.run_update("-y")
         self.assertEqual(code, 0)
-        run.assert_called_once()
+        run.assert_called_once()   # a warning, not a block
+        self.assertIn(clone, out)
+        self.assertIn("uncommitted changes", out)
+        self.assertIn("the clone itself is untouched", out)
 
-    def test_check_names_the_clone_instead_of_offering_an_update_and_json_carries_it(self):
+    def test_without_y_the_warning_comes_before_the_question(self):
+        self.mark_clone()
+        with mock.patch.object(update, "clone_dirty", return_value=False), mock.patch.object(update.sys.stdin, "isatty", return_value=True), \
+                mock.patch("builtins.input", return_value="n"):
+            out, run, code = self.run_update()
+        self.assertIn("installed from a clone", out)
+        self.assertNotIn("uncommitted", out)
+        self.assertIn("not updated", out)
+        run.assert_not_called()
+
+    def test_clone_dirty_reads_git_and_says_nothing_when_git_cannot(self):
+        with mock.patch.object(update.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=" M a.py\n")):
+            self.assertTrue(update.clone_dirty("/x"))
+        with mock.patch.object(update.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="")):
+            self.assertFalse(update.clone_dirty("/x"))
+        with mock.patch.object(update.subprocess, "run", return_value=mock.Mock(returncode=128, stdout="")):
+            self.assertIsNone(update.clone_dirty("/x"))
+        with mock.patch.object(update.subprocess, "run", side_effect=OSError):
+            self.assertIsNone(update.clone_dirty("/x"))
+
+    def test_status_and_check_carry_the_clone_without_hiding_the_update(self):
         clone = self.mark_clone()
-        with mock.patch.object(update.urllib.request, "urlopen", return_value=tag("99.0.0")):
+        with mock.patch.object(update.urllib.request, "urlopen", return_value=tag("99.0.0")), mock.patch.object(update, "clone_dirty", return_value=True):
             text = self.check_text()
             st = update.status()
+        self.assertIn("run `tether update`", text)
         self.assertIn("installed from a clone", text)
-        self.assertNotIn("run `tether update`", text)
-        self.assertEqual(st["clone"], clone)
+        self.assertEqual((st["clone"], st["clone_dirty"], st["available"]), (clone, True, True))
 
     def check_text(self):
         out = io.StringIO()

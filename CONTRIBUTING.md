@@ -38,18 +38,18 @@ Work in a clone of your own fork:
   (or, for an edit to an existing mod only, `HERDR_ALLOW_RUNNING=1 ./install.sh` with Herdr open: it reloads a changed `main.js` the next time
   the popup is opened; a *new* mod folder needs a restart). What it replaces is copied to `~/.tether-backups` first.
   `herdr-app do mod.open --name tether-settings` opens a mod and `herdr-app shot file.png` captures it.
-- **To go back to a release:** `tether update --force` (or the one-line install) puts the released version over a clone's install.
+- **To go back to a release:** `tether update` (or the one-line install) puts the released version over a clone's install.
 
 ### Keeping work safe
 
 - **Edit the clone, never the installed files.** `./install.sh` copies the clone into `~/.local/bin`, `~/.local/lib` and Herdr's `mods` folder. An edit made
   to those copies is overwritten by the next install or `tether update` (the previous version is kept in `~/.tether-backups`, newest five).
-- **`tether update` never touches your clone**, committed or not: it writes only to those installed locations. Even with `--force` it replaces only
+- **`tether update` never touches your clone**, committed or not: it writes only to those installed locations. It replaces only
   the *installed* copy of your work, so run `./install.sh` from the clone again to carry on testing.
-- **tether will not update over a clone's install.** `./install.sh` run from a git clone remembers that (`~/.local/state/tether/dev-install`).
-  While that is so, `tether update` refuses (add `--force` to install the release anyway), Settings → Updates says "installed from a clone"
-  without an Update button, and the gear gets no blue dot. Installing a release (the one-line command, or `tether update --force`) ends it. To update
-  your install, `git pull` in the clone and run `./install.sh` again.
+- **tether warns before updating over a clone's install.** `./install.sh` run from a git clone remembers that (`~/.local/state/tether/dev-install`).
+  While that is so, `tether update` says so first, and whether the clone has uncommitted changes, and asks (as always, unless `-y`); Settings → Updates
+  shows the same warning and the button reads **Update anyway**. Installing a release (the update, or the one-line command) ends the marker. To
+  refresh your install from the clone instead, `git pull` there and run `./install.sh` again.
 - Commit or stash before `git pull`, as usual: tether has no part in that.
 
 ## Day to day

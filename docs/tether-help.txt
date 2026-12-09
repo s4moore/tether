@@ -93,15 +93,15 @@ tether: persistent Claude / Copilot sessions for herdr-app spaces.
                                      (~/.local/state/tether/events.jsonl); `tether config set usage_log off` stops it.
                                      --export writes a summary you can share: totals and versions only, shown to
                                      you in full first (with --json it only prints it), never sent anywhere.
-    tether update [--check [--now] [--json]] [-y] [--force]
+    tether update [--check [--now] [--json]] [-y]
                                      is there a newer release? --check says so (it asks github.com at most once a
                                      day, and only while `tether config set update_check` is on; --now asks right
                                      away; the answer is kept in ~/.local/state/tether/update.json). Without --check
                                      it installs the latest release the way the one-line install does (checksum
                                      verified, what it replaces is backed up) and asks first unless -y. It also works
                                      while Herdr is running; restart Herdr afterwards if it says a new window was added.
-                                     If this tether was installed from a git clone (install.sh from a clone), it refuses,
-                                     since that would replace the version being developed: --force installs the release anyway.
+                                     If this tether was installed from a git clone (install.sh from a clone) it says so, and whether the
+                                     clone has uncommitted changes, before replacing the installed copy (the clone is never touched).
     tether config [--json | get <key> | set <key> <value|default> | home_dir [path|--unset|--default]]
                                      show or change settings (the Herdr settings popup, the gear in the
                                      spaces header, does the same): `tether config` lists each with its value

@@ -252,7 +252,8 @@ a new one appeared (a running Herdr only reloads mods it already knows).
 
 `install.sh` writes `dev-install` (the clone's path) into the state folder when its source has a `.git` entry, and deletes it when it does not (a release
 tarball has none), so the marker means "the installed copy came from a clone". `update.dev_clone()` reads it (a path that no longer exists is
-ignored); `tether update` refuses without `--force`, and `status` reports it as `clone`, which hides the Update button and the blue dot.
+ignored); `status` reports it as `clone` (with `clone_dirty` from `git status --porcelain`, `None` if git cannot say), `tether update` prints `clone_note` before replacing
+the installed copy, and Settings shows the same note with an **Update anyway** button. Nothing is blocked: the clone is never written to.
 
 ## Context store
 

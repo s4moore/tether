@@ -177,8 +177,8 @@ Conversations (they live in each agent's own folder; tether only stores links)
                                    away. Sessions already started in home still resume there.
   tether --version                 print the version
   tether doctor                    check install, Herdr, links, backups; prints the fix for each problem
-  tether update [--check] [-y]     look for / install a newer tether release (for the user: do not run it unasked; it refuses over an install
-                                   made from a git clone unless --force)
+  tether update [--check] [-y]     look for / install a newer tether release (for the user: do not run it unasked; it warns first about an
+                                   install made from a git clone)
                                    ($TETHER_UPDATE_CHECK=0 or `tether config set update_check off` stops the daily check;
                                    $TETHER_UPDATE_URL and $TETHER_UPDATE_GET_URL are for testing)
   tether stats [--days N] [--json] the local usage log (counts, timings, outcomes; never content): for the user, not for you to act on

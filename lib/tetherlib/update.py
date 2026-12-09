@@ -43,6 +43,21 @@ def dev_clone():
     return path if path and os.path.isdir(path) else None
 
 
+def clone_dirty(path):
+    """Does the clone have uncommitted changes? True / False, or None when git cannot say (no git, not a repository)."""
+    try:
+        out = subprocess.run(["git", "-C", path, "status", "--porcelain"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return bool(out.stdout.strip()) if out.returncode == 0 else None
+
+
+def clone_note(clone, dirty):
+    """What to tell someone whose tether was installed from a clone, before an update replaces the installed copy."""
+    return (f"This tether was installed from a clone ({clone}){' and it has uncommitted changes' if dirty else ''}. Updating replaces the installed copy with the "
+            f"release; the clone itself is untouched, and `./install.sh` there puts your version back.")
+
+
 def cache_path():
     return os.path.join(state_dir(), "update.json")
 
@@ -98,9 +113,10 @@ def status(now=False):
             cache = dict(cache, tried=t)
             write_cache(cache)
             usage.record("update.check", "error", seconds=usage.since(t0), forced=now)
+    clone = dev_clone()
     latest = cache.get("latest") if version_tuple(cache.get("latest")) else None
     current = core.__version__
-    return {"current": current, "latest": latest, "enabled": on, "error": error, "clone": dev_clone(),
+    return {"current": current, "latest": latest, "enabled": on, "error": error, "clone": clone, "clone_dirty": clone_dirty(clone) if clone else None,
             "available": bool(latest) and version_tuple(latest) > version_tuple(current),
             "checked": cache.get("checked"), "notes": f"https://github.com/{REPO}/releases/tag/v{latest}" if latest else None}
 
@@ -145,23 +161,22 @@ def update_cmd(args):
             print(f"{st['error']}" + (f" (the last answer, from {time.strftime('%Y-%m-%d', time.localtime(st['checked']))}, was tether {st['latest']})" if st["latest"] and st["checked"] else ""))
         elif st["available"]:
             print(f"tether {st['latest']} is available (you have {st['current']}): "
-                  + (f"installed from a clone, so update there: git pull and ./install.sh in {st['clone']}" if st["clone"] else "run `tether update`")
-                  + f". What changed: {st['notes']}")
+                  + "run `tether update`" + f". What changed: {st['notes']}")
+            if st["clone"]:
+                print(clone_note(st["clone"], st["clone_dirty"]))
         elif st["latest"]:
             print(f"tether {st['current']} is up to date")
         else:
             print(st["error"] or "no check made yet" + ("" if st["enabled"] else " (automatic checks are off: tether config set update_check on)"))
         return
-    clone = dev_clone()
-    if clone and "--force" not in args:
-        raise TetherError(f"this tether was installed from a clone ({clone}), and an update would replace it with the release. "
-                          f"To update, run `git pull` and `./install.sh` there; to install the release anyway, add --force")
     st = status(now=True)
     if st["error"] or not st["latest"]:   # installing is a deliberate act: never on the strength of an old answer
         raise TetherError(st["error"] or "could not find the latest release")
     if not st["available"]:
         print(json.dumps({"ok": True, "updated": False, **st}) if as_json else f"tether {st['current']} is already the latest")
         return
+    if st["clone"] and not as_json:
+        print(clone_note(st["clone"], st["clone_dirty"]))
     if not yes:
         if as_json or not sys.stdin.isatty():
             raise TetherError("add -y to update without being asked")
