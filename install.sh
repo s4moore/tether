@@ -9,7 +9,7 @@
 # checksum and runs this script from the unpacked folder (TETHER_SRC). It also works from a git clone.
 # Overrides (mostly for testing): HERDR_DIR, BIN_DIR, LIB_DIR, SKILL_ROOT, AGENTS_SKILLS, BACKUP_DIR (where THIS script
 # keeps copies of what it replaces), TETHER_STATE_DIR, HERDR_ALLOW_RUNNING=1, INSTALL_HERDR=yes,
-# TETHER_AUTO_BACKUP=yes|no, CLAUDE_RETENTION_DAYS=<days>.
+# TETHER_AUTO_BACKUP=yes|no, TETHER_COMPACT_HOOK=yes|no, CLAUDE_RETENTION_DAYS=<days>.
 set -euo pipefail
 
 HERE="${TETHER_SRC:-$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)}"
@@ -117,6 +117,8 @@ if [ "$MODE" = uninstall ]; then
   backup "$HERDR_DIR/layouts/$LAYOUT_NAME.json"; rm -f "$HERDR_DIR/layouts/$LAYOUT_NAME.json"
   for m in ${mods[@]+"${mods[@]}"}; do backup "$HERDR_DIR/mods/$m"; rm -rf "$HERDR_DIR/mods/$m"; done
   rm -f "$STATE_DIR/dev-install"
+  # take tether's compaction hook out of Claude's settings.json and Copilot's hooks folder (only tether's own entry), while the command still exists
+  [ -x "$BIN_DIR/tether" ] && "$BIN_DIR/tether" hooks remove >/dev/null 2>&1 || true
   backup "$BIN_DIR/tether"; rm -f "$BIN_DIR/tether"
   backup "$LIB_DIR/tetherlib"; rm -rf "${LIB_DIR:?}/tetherlib"
   for skill in tether tether-context; do
@@ -248,13 +250,20 @@ if [ -e "$STATE_DIR/config.json" ]; then
   say "keeping your existing $STATE_DIR/config.json"
 else
   auto=false
-  ask "Back up your linked conversations in the background (at most every 6 h) into ~/.local/share/tether/backups? They are plain copies of your transcripts." "${TETHER_AUTO_BACKUP:-}" y && auto=true
+  ask "Back up your linked conversations in the background (at most every 30 minutes) into ~/.local/share/tether/backups? They are plain copies of your transcripts." "${TETHER_AUTO_BACKUP:-}" y && auto=true
   python3 - "$STATE_DIR/config.json" "$auto" <<'PY'
 import json, sys
 with open(sys.argv[1], "w") as f:
     json.dump({"auto": sys.argv[2] == "true"}, f, indent=2)
 PY
   say "automatic backups: $auto (run 'tether backup' any time)"
+fi
+
+# Compaction can drop old messages from a transcript, so offer to copy the conversation first (a hook the agents run; Settings turns it off).
+if ! "$BIN_DIR/tether" hooks status 2>/dev/null | grep -q '^claude  *on'; then
+  if ask "Back up a conversation just before Claude or Copilot compacts it? This adds a hook to ~/.claude/settings.json (and a file in ~/.copilot/hooks). Settings turns it off again." "${TETHER_COMPACT_HOOK:-}" y; then
+    "$BIN_DIR/tether" hooks install -y || warn "could not add the compaction hook (run 'tether hooks install' later)"
+  fi
 fi
 
 SETTINGS="$HOME/.claude/settings.json"

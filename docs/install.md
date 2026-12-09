@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/s4moore/tether/main/get.sh | sh
 
 Quit Herdr first: it rewrites its `shared.json` when it quits, and the installer refuses to run while it is
 open. The script downloads the release tarball, **checks it against the published SHA-256**, and runs the
-installer from it. For a specific version: `curl -fsSL .../get.sh | TETHER_VERSION=0.6.3 sh`.
+installer from it. For a specific version: `curl -fsSL .../get.sh | TETHER_VERSION=0.7.0 sh`.
 
 **Prefer to read it first?** Piping a script into a shell asks you to trust it. Either read `get.sh`
 ([source](../get.sh)) and `install.sh`, or do it by hand:
@@ -55,6 +55,7 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 | `~/.config/herdr-app/shared.json` | sets `"layout": "tether"`; no other key is touched |
 | `~/.local/state/tether/config.json` | `auto`: whether to back up in the background (asked; default no without a terminal) |
 | `~/.claude/settings.json` | **only if you say yes** to "keep transcripts for 365 days": sets `cleanupPeriodDays` (an admin-managed setting would override it) |
+| `~/.claude/settings.json`, `~/.copilot/hooks/tether.json` | **only if you say yes** to "back up a conversation just before it is compacted" (answer ahead of time with `TETHER_COMPACT_HOOK=yes`): adds tether's own `PreCompact` entry to Claude's file (nothing else in it is touched; the previous file is kept as `settings.json.tether-bak`) and writes Copilot's file if Copilot is installed. Uninstall removes both. Settings turns it on and off later |
 | `~/.tether-backups/<time>/` | a copy of every file it replaced (the newest 5 runs are kept; identical files are not copied again) |
 
 It checks every mod with `herdr-app check`; **if one does not load, it puts your previous mods, layout and

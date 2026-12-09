@@ -9,7 +9,7 @@ from datetime import datetime
 from datetime import timezone
 
 
-__version__ = "0.6.3"  # keep in step with the VERSION file (tests check it)
+__version__ = "0.7.0"  # keep in step with the VERSION file (tests check it)
 
 AGENTS = ("claude", "copilot")
 
@@ -19,7 +19,7 @@ EXPLICIT_SESSION_FLAGS = {
     "copilot": {"--resume", "-r", "--continue", "--session-id", "--connect"},
 }
 
-COMMANDS = {"claude", "copilot", "read", "context", "continue", "swap", "search", "stats", "update", "resume", "link", "list", "open", "delete", "touch", "status", "reset",
+COMMANDS = {"claude", "copilot", "read", "context", "continue", "swap", "search", "stats", "update", "hooks", "resume", "link", "list", "open", "delete", "touch", "status", "reset",
             "backup", "restore", "export", "import", "help", "-h", "--help"}
 
 

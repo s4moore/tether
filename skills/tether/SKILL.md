@@ -165,6 +165,8 @@ Conversations (they live in each agent's own folder; tether only stores links)
                                    DELETED space is brought back first (restoring transcripts)
   tether undelete [space] [--list]  bring back a space that was deleted (a plain delete keeps a record in
                                    the backup) as a closed space; then `tether open <name>`
+  tether hooks [status|install|remove]  back up a conversation just before the agent compacts it (adds/removes a PreCompact hook; for the user: do not
+                                   install it unasked)
   tether backup --forget --session <id> [--agent a] [--everything]
                                    delete one session's copy from the backup (any session; the agent's
                                    own files are never touched). `--forget --id <space-id>` removes a

@@ -141,6 +141,27 @@ class Installer(Sandbox):
             self.assertNotIn("older than", r.stderr)
             self.assertNotIn("tested with", r.stdout + r.stderr)
 
+    def test_the_compaction_hook_is_only_added_when_asked_for_and_uninstall_removes_it(self):
+        settings = os.path.join(self.home, ".claude", "settings.json")
+        os.makedirs(os.path.dirname(settings))
+        with open(settings, "w") as f:
+            json.dump({"theme": "dark"}, f)
+        self.assertEqual(self.run_install().returncode, 0)
+        with open(settings) as f:
+            self.assertEqual(json.load(f), {"theme": "dark"}, "no terminal and no answer given: nothing is added")
+        r = self.run_install(TETHER_COMPACT_HOOK="yes")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        with open(settings) as f:
+            data = json.load(f)
+        self.assertEqual(data["theme"], "dark")
+        self.assertIn("backup --hook --agent claude", data["hooks"]["PreCompact"][0]["hooks"][0]["command"])
+        self.assertEqual(self.run_install(TETHER_COMPACT_HOOK="yes").returncode, 0)
+        with open(settings) as f:
+            self.assertEqual(len(json.load(f)["hooks"]["PreCompact"]), 1, "re-running does not add it twice")
+        self.assertEqual(self.run_install("--uninstall").returncode, 0)
+        with open(settings) as f:
+            self.assertEqual(json.load(f), {"theme": "dark"}, "uninstall takes out only tether's entry")
+
     def source_copy(self, clone):
         """A copy of this tree to install from: with a .git folder it looks like a clone, without one like an unpacked release."""
         dest = os.path.join(self.home, "src-clone" if clone else "src-release")

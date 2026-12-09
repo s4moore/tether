@@ -25,9 +25,14 @@ Why tether is built the way it is, what has been checked, and where it can let y
 - **Import treats the bundle as untrusted input.** Only regular files belonging to a session listed in the manifest are
   accepted; absolute paths, `..`, symlinks, other files and non-export archives abort before anything is written, and an
   existing file is never replaced. Unit tests cover each case.
-- **A backup only protects what it has copied.** It runs on demand, or at most every 6 hours while you launch agents, so a
-  conversation untouched between backups could still be swept by Claude's retention before it is first copied. Run
-  `tether backup` once after installing.
+- **A backup only protects what it has copied.** It runs on demand, at most every 30 minutes in the background (at launch, and every ten
+  minutes while the Spaces list is open), and, if you switch it on, just before an agent compacts a conversation (a hook). A conversation
+  that is changed and then swept within one interval, or in a session the hook does not cover, could still be lost. Run
+  `tether backup` once after installing. The compaction hook was checked against a real `/compact`: it receives `session_id` and
+  `transcript_path` and runs before the transcript changes, but Claude warns the file is written asynchronously, so the last few messages may
+  be missing from a copy taken then; the periodic backup closes that gap.
+- **A rewritten transcript used to replace its backup.** Now the older copy is kept (three, under `versions/`). It is a safeguard for
+  one session whose start was lost; why that happened is not known.
 - **Claude deletes transcripts after 30 days by default** (`cleanupPeriodDays`). The installer can raise that to 365, but an
   administrator's managed settings outrank `~/.claude/settings.json`, so treat the backup as the safeguard and the setting as a
   bonus.

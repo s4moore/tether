@@ -6,7 +6,7 @@ import sys
 
 from tetherlib.core import AGENTS, TetherError, config_path, env, load_config, save_config
 
-from tetherlib import ai, backups, context, update, usage
+from tetherlib import ai, backups, context, hooks, update, usage
 
 
 DEFAULT_HOME_DIR = "~/.local/share/tether/home"
@@ -40,7 +40,9 @@ SETTINGS = (
     {"key": "default_agent", "group": "New spaces", "label": "Agent for the + button", "type": "choice", "choices": list(AGENTS),
      "default": "claude", "env": "DEFAULT_AGENT", "help": "What a new space starts with when you press +."},
     {"key": "auto", "group": "Conversations", "label": "Back up conversations automatically", "type": "bool", "default": False,
-     "env": "AUTO_BACKUP", "help": "Copies your linked conversations to the backup folder in the background, at most every 6 hours."},
+     "env": "AUTO_BACKUP", "help": "Copies your linked conversations to the backup folder in the background, at most every 30 minutes (while Herdr is open, and when an agent starts)."},
+    {"key": "compact_hook", "group": "Conversations", "label": "Back up just before an agent compacts a conversation", "type": "bool", "default": False,
+     "env": "COMPACT_HOOK", "help": "Adds a hook to Claude's settings.json (and a file in Copilot's hooks folder) that copies the conversation first. Turning it off removes only tether's entry."},
     {"key": "context_auto", "group": "Context", "label": "Learn facts in the background", "type": "bool", "default": False,
      "env": "CONTEXT_AUTO", "privacy": True,
      "help": "At most every 6 hours, proposes facts from conversations that have grown. You accept each one."},
@@ -82,6 +84,9 @@ def setting_row(spec, cfg):
         value = usage.enabled()
     elif key == "update_check":
         value = update.enabled()
+    elif key == "compact_hook":
+        value = hooks.status()["claude"]
+        source = "default"   # it lives in the agents' own configuration, not in config.json or the environment
     elif key == "context_auto_accept":
         value = context.context_auto_accept_on()
     elif key == "context_agent":
@@ -113,6 +118,11 @@ def config_set(key, raw):
     spec = next((x for x in SETTINGS if x["key"] == key), None)
     if not spec:
         raise TetherError(f"no setting called '{key}' (tether config)")
+    if key == "compact_hook":   # not a value in config.json: it adds or removes the hooks in the agents' own configuration
+        if raw != "default" and raw.lower() not in TRUTHY + FALSY:
+            raise TetherError(f"{key} is on or off")
+        on = raw != "default" and raw.lower() in TRUTHY
+        return "; ".join(hooks.install() if on else hooks.remove())
     cfg = load_config()
     if raw == "default":
         cfg.pop(key, None)

@@ -37,6 +37,11 @@ class TetherTestCase(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"TETHER_STATE_DIR": self.dir}, clear=False)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # a test must never read or write the person's real backups or facts: both live inside the throwaway folder
+        for var, sub in (("TETHER_BACKUP_DIR", "backups"), ("TETHER_CONTEXT_DIR", "context")):
+            patcher = mock.patch.dict(os.environ, {var: os.path.join(self.dir, "isolated-" + sub)})
+            patcher.start()
+            self.addCleanup(patcher.stop)
         os.environ["TETHER_NO_ADOPT"] = "1"
         self.addCleanup(os.environ.pop, "TETHER_NO_ADOPT", None)
         for k in ("TETHER_DRY_RUN", "TETHER_FORCE"):

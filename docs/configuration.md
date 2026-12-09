@@ -11,7 +11,8 @@ Environment variables override them.
 |---|---|---|
 | `default_agent` | `TETHER_DEFAULT_AGENT` | `claude` or `copilot`: what the + button starts a new space with (default `claude`) |
 | `backup_dir` | `TETHER_BACKUP_DIR` | where conversation backups go (default `~/.local/share/tether/backups`) |
-| `auto` | `TETHER_AUTO_BACKUP` (`1`/`0`) | back up in the background when an agent starts, at most every 6 h |
+| `auto` | `TETHER_AUTO_BACKUP` (`1`/`0`) | back up in the background when an agent starts and every ten minutes while Herdr is open, at most every 30 minutes |
+| (`tether hooks`) | | the switch *Back up just before an agent compacts a conversation* in Settings: not a value in `config.json` but an entry in Claude's `settings.json` and a file in Copilot's `hooks` folder (see [Using tether](using.md#backups)) |
 | `context_dir` | `TETHER_CONTEXT_DIR` | where the context store lives (default `~/.local/share/tether/context`) |
 | `context_auto` | `TETHER_CONTEXT_AUTO` (`1`/`0`) | background learning from conversations: off by default (see [Context](context.md)) |
 | `context_auto_accept` | `TETHER_CONTEXT_AUTO_ACCEPT` (`1`/`0`) | background learning saves plain facts about topics you already have without review: off by default. Never a command, link, backtick, secret-looking text or new topic (those still wait for you). The review window lists what it added, each with Undo (`tether context recent`, `tether context undo --only N`) |

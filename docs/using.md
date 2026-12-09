@@ -110,8 +110,19 @@ Import never overwrites a conversation this machine already has, and renames the
 tether never moves a conversation: the agents resume from their own folders, so centralising them would
 break `--resume`. Instead `tether backup` keeps a copy, laid out like each agent's home, plus a
 `manifest.json` saying which space each session belongs to. It is incremental, never deletes from the
-backup, and creates the folder with owner-only permissions. With automatic backups on, launching an agent
-starts one in the background at most every 6 hours.
+backup, and creates the folder with owner-only permissions. With automatic backups on, one runs in the background at most every
+30 minutes: when an agent starts, and every ten minutes while the Spaces list is open (so a conversation that stays open for days is
+still copied). A file the agent wrote to in the last 15 seconds waits for the next pass.
+
+Two more things keep a conversation from being lost to compaction or truncation:
+
+- **A copy is never replaced by a worse one.** Transcripts only grow. If a source is shorter than its backup, or differs from it in the part the
+  backup covers (the file was rewritten and lost its start), the older copy is kept first, up to three, in `versions/` inside the backup folder
+  (deleted with that session's backup).
+- **Back up just before compaction** (Settings → *Back up just before an agent compacts a conversation*, or `tether hooks install`, or the question
+  the installer asks). Claude Code and Copilot CLI can run a command before they compact; tether adds `tether backup --hook` as that command, in
+  Claude's `~/.claude/settings.json` (only tether's own entry is added or removed) and in a file of its own, `~/.copilot/hooks/tether.json`. It copies the
+  session the agent names, with its earlier parts, even if no space links it. It never blocks the agent. `tether hooks remove` takes it out.
 
 - **Restore:** if a linked transcript has gone (Claude sweeps old ones, 30 days by default), `tether claude`
   copies it back from the backup before resuming. `tether restore` does the same for every linked session.

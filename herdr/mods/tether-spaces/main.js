@@ -89,6 +89,12 @@ export default class Spaces extends View {
     this.touchActive();
     // A newer tether release? tether asks github.com at most once a day (a setting, on by default) and keeps the answer, so
     // asking it every ten minutes is cheap. The blue dot on the gear says so; Settings has the Update button.
+    // Long-running agents are never restarted, so backing up only at launch missed them. While Herdr is open, ask tether every ten minutes
+    // to back up if it is switched on (Settings) and one is due (every 30 minutes). It only reads file sizes when nothing changed, copies
+    // files the agent is not writing right now, and does nothing at all when automatic backup is off.
+    const backupIfDue = () => exec(TETHER(), ["backup", "--quiet", "--if-due"], { timeout: 300000 }).catch(() => {});
+    cx.timer.every(600000, backupIfDue);
+    backupIfDue();
     this.update = null; // { available, latest, current } from `tether update --check --json`
     this.checkUpdate(cx);
     cx.timer.every(600000, (cx) => this.checkUpdate(cx));

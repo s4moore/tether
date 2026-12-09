@@ -97,7 +97,7 @@ others are edited by hand or written by the installer):
 | Key | Meaning | Default |
 |---|---|---|
 | `backup_dir` | where `tether backup` writes | `~/.local/share/tether/backups` |
-| `auto` | `true`: a launch starts a background backup, at most every 6 h | `false` |
+| `auto` | `true`: a launch, or the Spaces list every ten minutes (`backup --if-due`), starts a background backup, at most every 30 minutes | `false` |
 | `home_dir` | folder where a *new* session started from your home folder is started instead (`null` means off) | `~/.local/share/tether/home` |
 | `search_model` | model for the AI steps of `tether search` | `sonnet` |
 
@@ -163,7 +163,18 @@ from the backup, and symlinks are ignored. The folder is created `0700`, the man
 from `$TETHER_BACKUP_DIR`, else `backup_dir` in `<state dir>/config.json`, else `~/.local/share/tether/backups`;
 inside a git repository it must be git-ignored or the command refuses (`git check-ignore`).
 `auto: true` in `config.json` (or `TETHER_AUTO_BACKUP=1`) makes `launch` start a detached `tether backup --quiet`,
-rate-limited by the mtime of `<state dir>/last-backup` to once per 6 hours.
+rate-limited by the mtime of `<state dir>/last-backup` to once per 30 minutes (`backup_due`); `tether-spaces` runs `tether backup --quiet --if-due`
+every ten minutes, which does the same check in-process. A background pass (`--quiet`) skips a file modified in the last 15 seconds.
+
+`copy_files(..., keep_versions=True)` (the backup paths only) compares the source with the existing copy (`_extends`: not shorter, and the first and last
+64 KB of the copy's length equal); a source that does not extend it moves the copy to `<backup>/versions/<agent>/<same path>.1` (older ones shift up,
+three kept, `_keep_version`) before it is replaced. Restore, listing and search never look in `versions/`; `_delete_versions` clears a session's.
+
+`tether hooks install` (`hooks.py`) adds `tether backup --hook --agent <agent>` as a PreCompact hook: an entry in `settings.json` under `hooks.PreCompact`
+(matcher `manual|auto`, found again by its command, so removal touches only tether's entry; the previous file is kept as `settings.json.tether-bak`) and,
+when Copilot's folder exists, `~/.copilot/hooks/tether.json` (`preCompact`, `timeoutSec`). `backup --hook` reads the hook JSON on stdin (`session_id` or
+`sessionId`, else the id in `transcript_path`), copies that session and its earlier parts whether or not a space links it, prints nothing and exits 0 whatever
+happens. Settings' `compact_hook` row is this switch, not a value in `config.json`.
 
 **Unused forks.** A fork has no transcript of its own until its first message, so `source_session()` stands in
 for it: backup copies, counts and lists the session it was forked from, and starting the tab restores that one.
@@ -350,7 +361,7 @@ The space and tab menus keep Herdr's own menu look (they are copies of its `menu
 
 | Mod | Calls | Reads |
 |---|---|---|
-| `tether-spaces` | `tether touch <space-id>` on every space switch; `tether adopt --json` every 30 s | |
+| `tether-spaces` | `tether touch <space-id>` on every space switch; `tether adopt --json` every 30 s; `tether backup --quiet --if-due` every 10 min | |
 | `tether-new-space` | `tether list --json`; launches `tether claude` as the new space's program | `closed`, `name` |
 | `tether-new-space` (Import from a file…) | Herdr's `pickFiles`; `tether import <file> --json`; `tether open --id <id> -y` | `id`, `name`, `sessions` |
 | `tether-history` | `tether list --json`; `tether open --id <id> -y`; `tether delete --id <id> -y` (the trash icon) | `closed`, `last_used`, `name`, `forked_from`, `links[].agent/transcript/recoverable` |

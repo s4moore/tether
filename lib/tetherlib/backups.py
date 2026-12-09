@@ -43,7 +43,7 @@ def purge_session(agent, session):
     return {"name": name or session[:8], "sessions": 1, "bytes": nbytes}
 
 
-BACKUP_EVERY = 6 * 3600  # seconds between background backups
+BACKUP_EVERY = 30 * 60  # seconds between background backups (a pass over unchanged sessions only reads file sizes, well under a second)
 
 
 def backup_dir():
@@ -81,15 +81,70 @@ def _same_file(src, dst):
     return a.st_size == b.st_size and a.st_mtime_ns == b.st_mtime_ns
 
 
-def copy_files(files, dst_home, overwrite=True):
+KEEP_VERSIONS = 3        # older copies kept of a backed-up file that was rewritten rather than appended to
+SETTLE_SECONDS = 15      # a background backup leaves a file that was written to this recently for the next pass
+SAMPLE = 65536
+
+
+def _extends(src, dst):
+    """Is src the backed-up copy dst with more added at the end? Transcripts only ever grow, so a source that is shorter, or that
+    differs from the copy in the bytes the copy covers, was rewritten: replacing the copy would lose what it held. Compares the first and
+    last SAMPLE bytes of the copy's length (a full compare of a 30 MB transcript on every pass would be slow)."""
+    try:
+        ssize, dsize = os.path.getsize(src), os.path.getsize(dst)
+        if ssize < dsize:
+            return False
+        n = min(dsize, SAMPLE)
+        with open(src, "rb") as a, open(dst, "rb") as b:
+            if a.read(n) != b.read(n):
+                return False
+            if dsize > n:
+                a.seek(dsize - n)
+                b.seek(dsize - n)
+                return a.read(n) == b.read(n)
+        return True
+    except OSError:
+        return False
+
+
+def versions_dir(dst_home):
+    """Where older copies of one agent's backed-up files go: <backup>/versions/<agent>/, laid out like the agent's own folder."""
+    return os.path.join(os.path.dirname(dst_home), "versions", os.path.basename(dst_home))
+
+
+def _keep_version(dst, dst_home, rel):
+    """Move the existing backup copy aside (as <rel>.1, older ones shifting up, at most KEEP_VERSIONS) before it is replaced."""
+    base = os.path.join(versions_dir(dst_home), rel)
+    os.makedirs(os.path.dirname(base), mode=0o700, exist_ok=True)
+    for n in range(KEEP_VERSIONS, 0, -1):
+        old = f"{base}.{n}"
+        if os.path.exists(old):
+            if n == KEEP_VERSIONS:
+                os.remove(old)
+            else:
+                os.replace(old, f"{base}.{n + 1}")
+    os.replace(dst, base + ".1")
+
+
+def copy_files(files, dst_home, overwrite=True, keep_versions=False, settle=0):
     """Copy (src, rel) files under dst_home. Unchanged files are skipped; with overwrite=False an
-    existing file is never replaced. Returns (copied, skipped, bytes copied)."""
+    existing file is never replaced. With keep_versions, a copy that the source no longer extends (the file was rewritten, not appended to) is
+    kept aside first rather than lost. With settle, a source written to in the last `settle` seconds is left for the next pass.
+    Returns (copied, skipped, bytes copied)."""
     copied = skipped = nbytes = 0
     for src, rel in files:
         dst = os.path.join(dst_home, rel)
         if os.path.exists(dst) and (not overwrite or _same_file(src, dst)):
             skipped += 1
             continue
+        try:
+            if settle and time.time() - os.path.getmtime(src) < settle:
+                skipped += 1
+                continue
+        except OSError:
+            continue
+        if keep_versions and os.path.exists(dst) and not _extends(src, dst):
+            _keep_version(dst, dst_home, rel)
         os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
         tmp = dst + ".tether-tmp"
         shutil.copy2(src, tmp)
@@ -205,6 +260,25 @@ def _delete_backup_copy(agent, session):
             except OSError:
                 break
             parent = os.path.dirname(parent)
+    return nbytes + _delete_versions(agent, session)
+
+
+def _delete_versions(agent, session):
+    """Remove the older copies kept for one session (see _keep_version). -> bytes removed"""
+    root = versions_dir(os.path.join(backup_dir(), agent))
+    nbytes = 0
+    for dirpath, _dirs, files in os.walk(root, topdown=False):
+        for name in files:
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, root).split(os.sep)
+            if any(part == session or part.startswith(session + ".") for part in rel) and not os.path.islink(full):
+                nbytes += os.path.getsize(full)
+                os.remove(full)
+        if dirpath != root:
+            try:
+                os.rmdir(dirpath)
+            except OSError:
+                pass
     return nbytes
 
 
@@ -376,8 +450,17 @@ def backup_list():
 
 
 def backup_cmd(args):
-    flags, vals, words = parse_opts(args, flags=("--quiet", "--json", "--status", "--list", "--forget", "--everything"), valued=("--id", "--session", "--agent"))
+    flags, vals, words = parse_opts(args, flags=("--quiet", "--json", "--status", "--list", "--forget", "--everything", "--hook", "--if-due"), valued=("--id", "--session", "--agent"))
     quiet = "--quiet" in flags
+    if "--hook" in flags:
+        if sys.stdin.isatty():
+            sys.exit("tether: --hook reads an agent's hook input on stdin; it is run by the agent (tether hooks install)")
+        hook_backup(vals.get("--agent") or "claude")
+        return
+    if "--if-due" in flags:   # what the spaces list runs now and then: only when automatic backup is on and one is due
+        if not backup_due():
+            return
+        quiet = True
     if not ({"--status", "--list", "--forget"} & flags):
         store.safe_adopt()  # so tabs started without tether are backed up too
     if "--forget" in flags:
@@ -444,12 +527,12 @@ def backup_cmd(args):
             if not files:
                 empty += 1
             else:
-                c, k, b = copy_files(files, os.path.join(dst, e["agent"]))
+                c, k, b = copy_files(files, os.path.join(dst, e["agent"]), keep_versions=True, settle=SETTLE_SECONDS if quiet else 0)
                 copied, skipped, nbytes, sessions = copied + c, skipped + k, nbytes + b, sessions + 1
             # a session that began after a compaction continues an earlier one: that earlier part is history too, and Claude sweeps old files
             earlier = earlier_sessions(e["agent"], source_session(e))
             for part in earlier:
-                c, k, b = copy_files(session_files(e["agent"], part), os.path.join(dst, e["agent"]))
+                c, k, b = copy_files(session_files(e["agent"], part), os.path.join(dst, e["agent"]), keep_versions=True, settle=SETTLE_SECONDS if quiet else 0)
                 copied, skipped, nbytes, parts = copied + c, skipped + k, nbytes + b, parts + 1
             links.append(dict(link_summary(e, addr), **({"earlier": earlier} if earlier else {})))
         spaces[sid] = {"name": sp.get("name") or sid, "links": links, "backed_up": now()}
@@ -683,20 +766,53 @@ def restore_cmd(args):
     print(f"{total} of {missing} missing transcript(s) restored" if missing else "no transcript is missing")
 
 
-def auto_backup_if_due():
-    """Start `tether backup` in the background, at most every BACKUP_EVERY seconds, if enabled."""
+def auto_on():
     flag = env("AUTO_BACKUP")
-    on = flag.lower() in ("1", "yes", "true", "on") if flag else bool(load_config().get("auto"))
-    if not on:
-        return
+    return flag.lower() in ("1", "yes", "true", "on") if flag else bool(load_config().get("auto"))
+
+
+def backup_due():
+    """Is automatic backup on and the last one at least BACKUP_EVERY ago? If so, record that one is starting (the stamp is the file's mtime)."""
+    if not auto_on():
+        return False
     stamp = os.path.join(state_dir(), "last-backup")
     try:
         if time.time() - os.path.getmtime(stamp) < BACKUP_EVERY:
-            return
+            return False
     except OSError:
         pass
     try:
         open(stamp, "w").close()
+    except OSError:
+        return False
+    return True
+
+
+def hook_backup(agent):
+    """What an agent's pre-compaction hook runs (`tether backup --hook --agent claude|copilot`): read the hook's JSON on stdin and copy that
+    one session, with its earlier parts, at once, before the agent compacts it. It must never get in the agent's way: it prints nothing and
+    its exit status is 0 whatever happens."""
+    t0, outcome, copied = time.time(), "ok", 0
+    try:
+        data = json.loads(sys.stdin.read() or "{}")
+        path = data.get("transcript_path") or data.get("transcriptPath") or ""
+        candidates = [data.get("session_id"), data.get("sessionId"), os.path.splitext(os.path.basename(path))[0], os.path.basename(os.path.dirname(path))]
+        session = next((c for c in candidates if isinstance(c, str) and UUID_RE.match(c)), None)
+        if agent not in AGENTS or not session:
+            raise TetherError("no session in the hook's input")
+        dst = os.path.join(prepare_backup_dir(), agent)
+        for part in [session] + earlier_sessions(agent, session):
+            copied += copy_files(session_files(agent, part), dst, keep_versions=True)[0]
+    except (Exception, SystemExit):
+        outcome = "error"
+    usage.record("backup.hook", outcome, agent=agent if agent in AGENTS else "other", copied=copied, seconds=usage.since(t0))
+
+
+def auto_backup_if_due():
+    """Start `tether backup` in the background, at most every BACKUP_EVERY seconds, if enabled."""
+    if not backup_due():
+        return
+    try:
         subprocess.Popen([sys.executable, os.path.realpath(sys.argv[0]), "backup", "--quiet"],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)

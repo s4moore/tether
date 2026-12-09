@@ -266,6 +266,111 @@ class Sessions(TetherTestCase):
             backups.auto_backup_if_due()
         popen.assert_not_called()
 
+    def backed_up(self):
+        return os.path.join(self.backup, "claude", "projects", "-tmp-x", SESSION + ".jsonl")
+
+    def versions(self):
+        root = os.path.join(self.backup, "versions", "claude", "projects", "-tmp-x")
+        return sorted(os.listdir(root)) if os.path.isdir(root) else []
+
+    def rewrite(self, text):
+        with open(self.transcript, "w") as f:
+            f.write(text)
+        os.utime(self.transcript, (1, os.path.getmtime(self.transcript) + 5))   # a different mtime, so it counts as changed
+
+    def test_a_transcript_that_only_grew_is_replaced_without_keeping_a_version(self):
+        self.say(backups.backup_cmd, [])
+        with open(self.transcript, "a") as f:
+            f.write('{"more": true}\n')
+        self.say(backups.backup_cmd, [])
+        self.assertEqual(self.versions(), [])
+
+    def test_a_rewritten_transcript_keeps_the_older_copy_instead_of_losing_it(self):
+        with open(self.transcript, "w") as f:
+            f.write("".join('{"n": %d}\n' % i for i in range(200)))
+        self.say(backups.backup_cmd, [])
+        before = slurp(self.backed_up())
+        self.rewrite('{"n": 199}\n')   # the start of the conversation is gone: shorter, and different
+        self.say(backups.backup_cmd, [])
+        self.assertEqual(slurp(self.backed_up()), '{"n": 199}\n')
+        self.assertEqual(self.versions(), [SESSION + ".jsonl.1"])
+        with open(os.path.join(self.backup, "versions", "claude", "projects", "-tmp-x", SESSION + ".jsonl.1")) as f:
+            self.assertEqual(f.read(), before)
+
+    def test_a_longer_file_that_differs_at_the_start_also_counts_as_rewritten(self):
+        self.say(backups.backup_cmd, [])
+        self.rewrite("X" * 500)
+        self.say(backups.backup_cmd, [])
+        self.assertEqual(self.versions(), [SESSION + ".jsonl.1"])
+
+    def test_only_three_older_copies_are_kept_and_deleting_the_backup_removes_them(self):
+        for i in range(6):
+            self.rewrite(f"version {i} " + "y" * (10 + i))
+            self.say(backups.backup_cmd, [])
+        self.assertEqual(self.versions(), [SESSION + ".jsonl." + n for n in "123"])
+        backups.delete_backup_of_session("claude", SESSION)
+        self.assertEqual(self.versions(), [])
+
+    def test_a_file_written_a_moment_ago_is_left_for_the_next_background_pass(self):
+        self.say(backups.backup_cmd, [])
+        with open(self.transcript, "a") as f:
+            f.write('{"more": true}\n')   # modified just now
+        out = self.say(backups.backup_cmd, ["--quiet"])
+        self.assertNotIn("more", slurp(self.backed_up()))
+        os.utime(self.transcript, (1, os.path.getmtime(self.transcript) - 60))
+        self.say(backups.backup_cmd, ["--quiet"])
+        self.assertIn("more", slurp(self.backed_up()))
+
+    def test_if_due_does_nothing_unless_automatic_backup_is_on_and_one_is_due(self):
+        self.say(backups.backup_cmd, ["--if-due"])
+        self.assertFalse(os.path.exists(self.backed_up()), "automatic backup is off")
+        for path in (self.transcript, self.extra, self.copilot_file):   # not written to in the last moments, or a background pass would wait
+            os.utime(path, (1, os.path.getmtime(path) - 60))
+        with mock.patch.dict(os.environ, {"TETHER_AUTO_BACKUP": "1"}):
+            self.say(backups.backup_cmd, ["--if-due"])
+            self.assertTrue(os.path.exists(self.backed_up()))
+            os.remove(self.backed_up())
+            self.say(backups.backup_cmd, ["--if-due"])
+            self.assertFalse(os.path.exists(self.backed_up()), "one ran a moment ago")
+
+    def hook(self, agent, payload):
+        with mock.patch.object(backups.sys, "stdin", io.StringIO(payload if isinstance(payload, str) else json.dumps(payload))), \
+                mock.patch.object(backups.sys.stdin, "isatty", return_value=False, create=True):
+            return self.say(backups.backup_cmd, ["--hook", "--agent", agent])
+
+    def test_the_claude_hook_backs_up_the_session_it_is_told_about_even_if_no_space_links_it(self):
+        self.write_state({})
+        out = self.hook("claude", {"session_id": SESSION, "transcript_path": self.transcript, "trigger": "auto", "hook_event_name": "PreCompact"})
+        self.assertEqual(out, "", "a hook prints nothing")
+        self.assertIn("cwd", slurp(self.backed_up()))
+        self.assertTrue(os.path.exists(os.path.join(self.backup, "claude", "file-history", SESSION, "snap")))
+
+    def test_the_copilot_hook_reads_camel_case_input(self):
+        self.hook("copilot", {"sessionId": SESSION2, "transcriptPath": self.copilot_file, "trigger": "manual"})
+        self.assertEqual(slurp(os.path.join(self.backup, "copilot", "session-state", SESSION2, "events.jsonl")), "evt")
+
+    def test_the_session_can_be_found_from_the_transcript_path_alone(self):
+        self.hook("claude", {"transcript_path": self.transcript})
+        self.assertTrue(os.path.exists(self.backed_up()))
+        self.hook("copilot", {"transcriptPath": self.copilot_file})
+        self.assertTrue(os.path.exists(os.path.join(self.backup, "copilot", "session-state", SESSION2, "events.jsonl")))
+
+    def test_a_hook_never_fails_and_never_prints_whatever_it_is_given(self):
+        for bad in ("", "not json", "[]", json.dumps({"session_id": "nope"}), json.dumps({"session_id": "66666666-0000-0000-0000-000000000000"})):
+            self.assertEqual(self.hook("claude", bad), "")
+        self.assertEqual(self.hook("nobody", {"session_id": SESSION}), "")
+
+    def test_the_hook_backs_up_the_earlier_parts_too(self):
+        earlier = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        path = os.path.join(self.claude, "projects", "-tmp-x", earlier + ".jsonl")
+        with open(path, "w") as f:
+            f.write('{"cwd": "/tmp"}\n')
+        with open(self.transcript, "w") as f:
+            f.write(json.dumps({"type": "user", "message": {"role": "user", "content": "This session is being continued from a previous conversation. "
+                                "If you need specific details, read the full transcript at: " + path}}) + "\n")
+        self.hook("claude", {"session_id": SESSION})
+        self.assertTrue(os.path.exists(os.path.join(self.backup, "claude", "projects", "-tmp-x", earlier + ".jsonl")))
+
     def export(self, name="work"):
         out = os.path.join(tempfile.mkdtemp(), "bundle.tar.gz")
         self.addCleanup(shutil.rmtree, os.path.dirname(out), True)

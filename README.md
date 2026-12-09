@@ -5,7 +5,7 @@ session, so after a restart (or a closed space) one command or one click puts ev
 
 On top of that, tether can:
 
-- **back up and restore** your conversations, so a session the agent swept after 30 days is not lost;
+- **back up and restore** your conversations (in the background, and just before an agent compacts one), so a session the agent swept after 30 days is not lost;
 - **search** them by what was said, **fork** a space, **continue** a conversation in the other agent, and move a space to another machine;
 - **remember facts** about your setup (where your repos live, how you deploy) so every agent can look them up instead of asking again;
 - put all of it in the Herdr sidebar: a **+** for a new agent space, **Settings**, **Search**, **Backups** and a right-click menu.
@@ -23,7 +23,7 @@ curl -fsSL https://raw.githubusercontent.com/s4moore/tether/main/get.sh | sh
 ```
 
 Quit Herdr first. The script downloads the release, **checks it against the published SHA-256**, and runs the installer. For a specific
-version: `curl -fsSL .../get.sh | TETHER_VERSION=0.6.3 sh`.
+version: `curl -fsSL .../get.sh | TETHER_VERSION=0.7.0 sh`.
 
 **Rather read it first?** Piping a script into a shell asks you to trust it. Read [`get.sh`](get.sh) and `install.sh`, or:
 
@@ -55,6 +55,7 @@ tether list          your spaces, most recently used first
 tether open <space>  restore a space after a restart
 tether search <words>  find a conversation by what was said in it
 tether backup        copy every linked conversation to the backup folder
+tether hooks install back up a conversation just before Claude or Copilot compacts it
 tether doctor        check the install and say how to fix each problem
 tether update        install the newest release (`tether update --check` just looks)
 ```

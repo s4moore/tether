@@ -103,6 +103,11 @@
                                      while Herdr is running; restart Herdr afterwards if it says a new window was added.
                                      If this tether was installed from a git clone (install.sh from a clone) it says so, and whether the
                                      clone has uncommitted changes, before replacing the installed copy (the clone is never touched).
+    tether hooks [status | install [-y] | remove] [--json]
+                                     back up a conversation just before Claude or Copilot compacts it: install adds a
+                                     PreCompact hook (`tether backup --hook`) to Claude's settings.json and a file of its own
+                                     to Copilot's hooks folder, after showing what it will add; remove takes only tether's
+                                     entry out. Settings has the same switch. A hook never blocks the agent.
     tether config [--json | get <key> | set <key> <value|default> | home_dir [path|--unset|--default]]
                                      show or change settings (the Herdr settings popup, the gear in the
                                      spaces header, does the same): `tether config` lists each with its value
@@ -119,6 +124,11 @@
                                      one space exactly; --json prints the result; --status [--json]
                                      shows what the backup holds instead of copying; --list [--json]
                                      lists every backed-up session by space, tab and first message.
+                                     A file that was rewritten rather than appended to (a transcript that lost its
+                                     start) never replaces the copy that held more: the older copy is kept (three,
+                                     under <backup folder>/versions). --if-due: only when automatic backup is on
+                                     and the last was 30 minutes ago (what the spaces list runs); --hook --agent
+                                     claude|copilot: back up the session named on stdin (what the hooks run).
     tether backup --forget --session <id> [--agent claude|copilot] [--everything]
                                      delete one session's copy from the backup (any session; a session the
                                      agent still has is copied again by the next backup). --everything
@@ -168,7 +178,7 @@ Environment
   TETHER_DRY_RUN=1   print what would run; write nothing, start nothing
   TETHER_BACKUP_DIR  backup folder (default: "backup_dir" in <state dir>/config.json, else
                      ~/.local/share/tether/backups). If it is inside a git repo it must be git-ignored.
-  TETHER_AUTO_BACKUP 1/0: back up in the background when an agent is launched (at most every 6 h);
+  TETHER_AUTO_BACKUP 1/0: back up in the background when an agent is launched or the spaces list is open (at most every 30 min);
                      default: "auto" in config.json
 """
 
@@ -177,7 +187,7 @@ import time
 
 from tetherlib.core import AGENTS, TetherError
 
-from tetherlib import backups, context, continue_, core, doctor, launch, reading, search, settings, store, update, usage, workspace
+from tetherlib import backups, context, continue_, core, doctor, hooks, launch, reading, search, settings, store, update, usage, workspace
 
 
 def main(argv):
@@ -244,6 +254,8 @@ def main(argv):
         usage.stats_cmd(rest)
     elif cmd == "update":
         update.update_cmd(rest)
+    elif cmd == "hooks":
+        hooks.hooks_cmd(rest)
     elif cmd == "config":
         settings.config_cmd(rest)
     elif cmd == "backup":
