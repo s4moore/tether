@@ -9,7 +9,7 @@ from datetime import datetime
 from datetime import timezone
 
 
-__version__ = "0.5.1"  # keep in step with the VERSION file (tests check it)
+__version__ = "0.5.2"  # keep in step with the VERSION file (tests check it)
 
 AGENTS = ("claude", "copilot")
 
@@ -242,3 +242,29 @@ def unique_path(path):
     while os.path.exists(f"{stem}-{n}{ext}"):
         n += 1
     return f"{stem}-{n}{ext}"
+
+
+COMPACTION_PREFIX = "This session is being continued from a previous conversation"
+
+
+def carried_kind(text):
+    """What a first message really is when it is not something the person typed: "compaction" (Claude's summary of an earlier part of the
+    same session, written when it ran out of context) or "continued" (tether's note that older messages were left out when a conversation
+    was moved to the other agent). None for an ordinary message."""
+    t = text.lstrip()
+    if t.startswith(COMPACTION_PREFIX):
+        return "compaction"
+    if t.startswith("[The first ") and "left out when it was moved" in t[:200]:
+        return "continued"
+    return None
+
+
+def compaction_gist(text, width=160):
+    """One line saying what a compaction summary is about: the start of its 'Primary Request and Intent'. '' if it has none."""
+    m = re.search(r"Primary Request and Intent:?\s*(.+)", text, re.S)
+    if not m:
+        return ""
+    gist = re.sub(r"\s+", " ", re.sub(r"^[\s\-*#\d.]+", "", m.group(1)))
+    gist = re.split(r"(?<=[.!?])\s", gist, maxsplit=1)[0]
+    return gist[:width].rstrip() + ("…" if len(gist) > width else "")
+

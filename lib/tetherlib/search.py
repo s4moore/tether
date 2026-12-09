@@ -10,10 +10,11 @@ import os
 import re
 import sys
 import time
+from itertools import zip_longest
 
 from tetherlib.core import AGENTS, TetherError, UUID_RE, ago, parse_opts
 
-from tetherlib import ai, backups, herdr, store, usage
+from tetherlib import ai, backups, core, herdr, store, usage
 
 
 STOPWORDS = frozenset(
@@ -154,28 +155,33 @@ def lexical_rank(terms, docs, limit=15):
     for d in docs:
         turns = readable_turns(d["agent"], d["path"])
         low = [(role, t.lower()) for role, t in turns]
-        tf = {w: sum(len(_term_re(w).findall(x)) for _, x in low) for w in terms}
-        tfu = {w: sum(len(_term_re(w).findall(x)) for role, x in low if role == "user") for w in terms}
+        # Claude's summary of the session so far, and tether's "older messages left out" note, are the first "user" message of many long
+        # sessions. They are not what the person typed and they recap everything, so they must not count as typed words or as the main text.
+        carried = [core.carried_kind(t) is not None for _, t in turns]
+        tf = {w: sum(len(_term_re(w).findall(x)) for (_, x), c in zip(low, carried) if not c) for w in terms}
+        tfc = {w: sum(len(_term_re(w).findall(x)) for (_, x), c in zip(low, carried) if c) for w in terms}
+        tfu = {w: sum(len(_term_re(w).findall(x)) for (role, x), c in zip(low, carried) if role == "user" and not c) for w in terms}
         for w in terms:
-            if tf[w]:
+            if tf[w] or tfc[w]:
                 df[w] += 1
-        scored.append((d, turns, low, tf, tfu))
+        scored.append((d, turns, low, tf, tfu, tfc, carried))
     rows = []
     phrase = " ".join(terms)
     pairs = [" ".join(terms[i:i + 2]) for i in range(len(terms) - 1)]
-    for d, turns, low, tf, tfu in scored:
+    for d, turns, low, tf, tfu, tfc, carried in scored:
         idf = {w: math.log(1 + n / (1 + df[w])) for w in terms}
         score = sum(idf[w] * (1 + math.log(tf[w])) for w in terms if tf[w])
+        score += sum(0.4 * idf[w] for w in terms if not tf[w] and tfc[w])  # only in the recap: a weak hint, not a match
         score += sum(0.5 * idf[w] * (1 + math.log(tfu[w])) for w in terms if tfu[w])
-        joined = "\n".join(x for _, x in low)
+        joined = "\n".join(x for (_, x), c in zip(low, carried) if not c)
         if len(terms) > 1 and phrase in joined:
             score += 2 * sum(idf.values())
         score += sum(0.5 * sum(idf[w] for w in p.split()) for p in pairs if p in joined)
         if score <= 0:
             continue
         # A conversation with all the words ranks above one with a few of them, however often they come up there.
-        score *= sum(1 for w in terms if tf[w]) / len(terms)
-        ranked_turns = sorted(range(len(low)), key=lambda i: -sum(1 for w in terms if _term_re(w).search(low[i][1])))
+        score *= sum(1 for w in terms if tf[w] or tfc[w]) / len(terms)
+        ranked_turns = sorted(range(len(low)), key=lambda i: (carried[i], -sum(1 for w in terms if _term_re(w).search(low[i][1]))))
         snippets = [{"role": turns[i][0], "text": _snippet(turns[i][1], terms)}
                     for i in ranked_turns[:3] if any(_term_re(w).search(low[i][1]) for w in terms)]
         rows.append(dict(d, score=score, snippets=snippets, chars=sum(len(t) for _, t in turns), _turns=turns))
@@ -199,10 +205,13 @@ def recent_rows(docs, limit=DIGEST_TOP):
 
 def _digest(i, r):
     turns = r.get("_turns") or readable_turns(r["agent"], r["path"])
-    users = [t for role, t in turns if role == "user"]
+    users = [t for role, t in turns if role == "user" and not core.carried_kind(t)]
+    recap = next((core.compaction_gist(t) for role, t in turns if role == "user" and core.carried_kind(t) == "compaction"), "")
     firsts, lasts = users[:2], [u for u in users[-2:] if u not in users[:2]]
-    lines = [f"[{i}] space: {r['space']}  tab: {r['tab'] or '-'}  ({r['state']}, {r['agent']}, last used {r['last_used'][:10] or '?'})",
-             f"    first asked: " + " | ".join(backups._clean(u, 200) for u in firsts)]
+    lines = [f"[{i}] space: {r['space']}  tab: {r['tab'] or '-'}  ({r['state']}, {r['agent']}, last used {r['last_used'][:10] or '?'})"]
+    if recap:  # a long session that was compacted: what it was about, since the first thing typed may be long gone
+        lines.append(f"    about: {backups._clean(recap, 200)}")
+    lines.append("    first asked: " + " | ".join(backups._clean(u, 200) for u in firsts))
     if lasts:
         lines.append("    last asked: " + " | ".join(backups._clean(u, 200) for u in lasts))
     for sn in r["snippets"]:
@@ -217,6 +226,38 @@ def search_estimate(rows, corpus, model):
     return {"corpus_sessions": corpus, "rank_candidates": min(len(rows), DIGEST_TOP), "rank_tokens": digests // 4 + 500,
             "deep_sessions": min(len(rows), DEEP_TOP), "deep_tokens": deep // 4 + 400 * min(len(rows), DEEP_TOP),
             "model": model}
+
+
+def expand_with_ai(query, terms):
+    """Widen a description into related words, so the ranking step can see conversations that say it differently (a moving image: an
+    animation). One small, cheap call that sends only the search text. -> (new words, cost); ([], None) if the call fails: the search then
+    goes on with the words as typed."""
+    prompt = ("A person is trying to find an old conversation by describing it. Reply with ONLY a JSON array of up to 12 lowercase single words "
+              "that would likely appear in that conversation if the description is right: synonyms, related terms and other ways of saying it "
+              "(for 'moving image': animation, animated, motion, gif, video, transition). Do not repeat the words of the description.\n\n"
+              f"Description: {query}")
+    try:
+        text, cost = ai.ask_ai(prompt, "haiku", budget=0.1, agent="claude")
+        raw = ai.parse_json_answer(text)
+    except TetherError:
+        return [], None
+    words = []
+    for w in raw if isinstance(raw, list) else []:
+        w = str(w).strip().lower()
+        if re.fullmatch(r"[a-z][a-z0-9-]{2,24}", w) and w not in terms and w not in words and w not in STOPWORDS:
+            words.append(w)
+    return words[:12], cost
+
+
+def merge_candidates(by_words, by_related):
+    """The ranking step's candidates: the best of each list in turn (what the words matched, what the related words matched), without repeats."""
+    out, seen = [], set()
+    for pair in zip_longest(by_words[:DIGEST_TOP], by_related[:DIGEST_TOP]):
+        for r in pair:
+            if r is not None and (r["agent"], r["session"]) not in seen:
+                seen.add((r["agent"], r["session"]))
+                out.append(r)
+    return out + [r for r in by_words[DIGEST_TOP:] if (r["agent"], r["session"]) not in seen]
 
 
 def rank_with_ai(query, rows, model):
@@ -286,6 +327,12 @@ def search_cmd(args):
     docs = search_corpus(scopes)
     terms = query_terms(query)
     rows = lexical_rank(terms, docs, limit)
+    expanded = []
+    if "--rank" in flags or "--deep" in flags:
+        # the ranking step only sees what the words found, so first widen the description into related words
+        expanded, cost = expand_with_ai(query, terms)
+        if expanded:
+            rows = merge_candidates(rows, lexical_rank(expanded, docs, DIGEST_TOP))
     fallback = False
     estimate = search_estimate(rows if rows else recent_rows(docs), len(docs), model)
     estimate["no_keyword_match"] = not rows
@@ -293,7 +340,8 @@ def search_cmd(args):
         rows, fallback = recent_rows(docs), True  # nothing matched the words: let the AI judge the recent ones
     wanted = [x for x in (vals.get("--sessions") or "").split(",") if x]
     if "--rank" in flags and rows:
-        rows, cost = rank_with_ai(query, rows, model)
+        rows, rank_cost = rank_with_ai(query, rows, model)
+        cost = (cost or 0) + (rank_cost or 0)
         tier = 2
     if "--deep" in flags and rows:
         targets = [r for r in rows if r["session"] in wanted or r["src"] in wanted] if wanted else rows[:DEEP_TOP]
@@ -304,9 +352,9 @@ def search_cmd(args):
             rows, tier = sorted(deep + rest, key=lambda r: (r in rest, -r["score"])), 3
     out = [{k: v for k, v in r.items() if not k.startswith("_") and k not in ("path", "chars")} for r in rows]
     usage.record("search", mode="deep" if "--deep" in flags else "rank" if "--rank" in flags else "words", results=len(out), corpus=len(docs),
-                  fallback=fallback, seconds=usage.since(t0), cost=cost)
+                  fallback=fallback, expanded=len(expanded), seconds=usage.since(t0), cost=cost)
     if "--json" in flags:
-        print(json.dumps({"query": query, "terms": terms, "scopes": scopes, "tier": tier, "model": model, "cost_usd": cost,
+        print(json.dumps({"query": query, "terms": terms, "expanded": expanded, "scopes": scopes, "tier": tier, "model": model, "cost_usd": cost,
                           "corpus": len(docs), "estimate": estimate, "fallback": fallback, "results": out}))
         return
     if not out:

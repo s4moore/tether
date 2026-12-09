@@ -23,7 +23,7 @@ curl -fsSL https://raw.githubusercontent.com/s4moore/tether/main/get.sh | sh
 ```
 
 Quit Herdr first. The script downloads the release, **checks it against the published SHA-256**, and runs the installer. For a specific
-version: `curl -fsSL .../get.sh | TETHER_VERSION=0.5.1 sh`.
+version: `curl -fsSL .../get.sh | TETHER_VERSION=0.5.2 sh`.
 
 **Rather read it first?** Piping a script into a shell asks you to trust it. Read [`get.sh`](get.sh) and `install.sh`, or:
 
@@ -65,7 +65,8 @@ and the **gear** for settings. Everything else is a right-click on a space or a 
 ## Privacy and safety
 
 - **Everything is local.** tether has no server and sends nothing anywhere itself.
-- **Some features send conversation text to an agent, only when you use them.** *Search with AI* (`tether search --rank` / `--deep`) and
+- **Some features send conversation text to an agent, only when you use them.** *Search with AI* (`tether search --rank` / `--deep`: your
+  search text first, to widen it into related words, then short digests of the best candidates) and
   *Learn from this space* run your own `claude` (or `copilot`) as you, with your account, on short digests or the text of conversations. Only
   what was said is sent, never tool output. **Background learning** does this without a button press, which is why it is off by default.
   Plain *Search words* is local. `tether read` prints conversation text to the terminal.

@@ -34,6 +34,100 @@ class Searching(TetherTestCase):
             f.write(json.dumps({"type": "user", "message": {"content": "<system-reminder>SECRETWORD</system-reminder>"}}) + "\n")
         return path
 
+    SUMMARY = ("This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion.\n"
+               "Summary:\n1. Primary Request and Intent: Overall project: a kafka retry policy for the billing consumer. More detail follows here.\n"
+               "2. Key Technical Concepts: grafana dashboards, settings popups and everything else that came up.")
+
+    def doc(self, path, space="S"):
+        return {"agent": "claude", "path": path, "src": os.path.basename(path)[:-6], "session": os.path.basename(path)[:-6], "space": space,
+                "state": "open", "tab": "", "last_used": ""}
+
+    def test_core_recognises_a_compaction_summary_and_a_continue_note_and_names_what_the_summary_is_about(self):
+        self.assertEqual(core.carried_kind(self.SUMMARY), "compaction")
+        self.assertEqual(core.carried_kind("[The first 14 messages of this conversation were left out when it was moved from copilot to claude.]"), "continued")
+        self.assertIsNone(core.carried_kind("why is the dashboard empty"))
+        self.assertEqual(core.compaction_gist(self.SUMMARY), "Overall project: a kafka retry policy for the billing consumer.")
+        self.assertEqual(core.compaction_gist("This session is being continued from a previous conversation, nothing else"), "")
+
+    def test_a_session_that_starts_with_a_summary_is_titled_by_what_it_is_about(self):
+        self.transcript(SESSION, [("user", self.SUMMARY), ("assistant", "ok"), ("user", "now add the tests")])
+        self.assertEqual(backups.session_title("claude", SESSION), "Overall project: a kafka retry policy for the billing consumer.")
+        self.transcript(SESSION2, [("user", "[The first 4 messages of this conversation were left out when it was moved from copilot to claude.]"),
+                                   ("assistant", "ok"), ("user", "what is the lag on the orders topic")])
+        self.assertEqual(backups.session_title("claude", SESSION2), "what is the lag on the orders topic")
+
+    def test_a_summary_is_a_weak_hint_and_never_counts_as_words_the_person_typed(self):
+        recap = self.transcript(SESSION, [("user", self.SUMMARY), ("assistant", "ok")])
+        typed = self.transcript(SESSION2, [("user", "a kafka retry policy for the billing consumer"), ("assistant", "ok")])
+        rows = search.lexical_rank(search.query_terms("kafka retry billing"), [self.doc(recap, "recap"), self.doc(typed, "typed")])
+        self.assertEqual([r["space"] for r in rows], ["typed", "recap"], "what was typed outranks a recap of it")
+        self.assertGreater(rows[1]["score"], 0, "but the recap still finds the session")
+        self.assertTrue(all(sn["text"] for sn in rows[1]["snippets"]))
+
+    def test_the_ai_digest_says_what_a_compacted_session_is_about_and_shows_what_was_asked_not_the_boilerplate(self):
+        path = self.transcript(SESSION, [("user", self.SUMMARY), ("assistant", "ok"), ("user", "now add the tests")])
+        (row,) = search.lexical_rank(["kafka"], [self.doc(path)])
+        digest = search._digest(1, row)
+        self.assertIn("about: Overall project: a kafka retry policy for the billing consumer.", digest)
+        self.assertIn("first asked: now add the tests", digest)
+        self.assertNotIn("This session is being continued", digest.split("matched")[0])
+
+    def run_ai_search(self, docs, replies, query="moving image"):
+        calls = []
+
+        def fake(prompt, model, budget=2):
+            calls.append((prompt, model))
+            return replies(prompt), 0.01
+
+        out = io.StringIO()
+        with mock.patch.object(search, "search_corpus", return_value=docs), mock.patch.object(ai, "ask_claude", side_effect=fake), contextlib.redirect_stdout(out):
+            search.search_cmd([*query.split(), "--rank", "--json"])
+        return json.loads(out.getvalue()), calls
+
+    def test_the_ai_search_first_widens_the_description_so_a_conversation_worded_differently_reaches_the_ranker(self):
+        web = self.transcript(SESSION, [("user", "the balance card has an animation that plays for a second"), ("assistant", "it uses a css transition")])
+        decoy = self.transcript(SESSION2, [("user", "moving the image files into another folder"), ("assistant", "use mv")])
+        docs = [self.doc(web, "Web"), self.doc(decoy, "Files")]
+        self.assertEqual([r["space"] for r in search.lexical_rank(search.query_terms("moving image"), docs)], ["Files"], "the words alone miss it")
+
+        def replies(prompt):
+            if "Description:" in prompt:
+                return '["animation", "animated", "motion", "gif", "moving"]'
+            ids = {}
+            for line in prompt.splitlines():
+                if line.startswith("["):
+                    ids[line.split("space: ")[1].split()[0]] = int(line[1:line.index("]")])
+            return json.dumps([{"id": ids["Web"], "score": 90, "why": "an animation"}, {"id": ids["Files"], "score": 5, "why": "moving files"}])
+
+        out, calls = self.run_ai_search(docs, replies)
+        self.assertEqual([r["space"] for r in out["results"]], ["Web", "Files"])
+        self.assertEqual(out["expanded"], ["animation", "animated", "motion", "gif"], "words already in the description are not repeated")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][1], "haiku", "the widening step uses the cheap model")
+        self.assertNotIn("balance card", calls[0][0], "it sends the search text only, never conversation text")
+        self.assertAlmostEqual(out["cost_usd"], 0.02)
+
+    def test_if_widening_fails_the_ai_search_goes_on_with_the_words_as_typed(self):
+        decoy = self.transcript(SESSION2, [("user", "moving the image files into another folder"), ("assistant", "use mv")])
+
+        def replies(prompt):
+            if "Description:" in prompt:
+                raise core.TetherError("the AI step failed")
+            return '[{"id": 1, "score": 40, "why": "files"}]'
+
+        out, calls = self.run_ai_search([self.doc(decoy, "Files")], replies)
+        self.assertEqual((out["expanded"], [r["space"] for r in out["results"]]), ([], ["Files"]))
+
+    def test_a_words_search_makes_no_ai_call_at_all(self):
+        decoy = self.transcript(SESSION2, [("user", "moving the image files into another folder"), ("assistant", "use mv")])
+        calls = []
+        out = io.StringIO()
+        with mock.patch.object(search, "search_corpus", return_value=[self.doc(decoy, "Files")]), \
+                mock.patch.object(ai, "ask_claude", side_effect=lambda *a, **k: calls.append(a)), contextlib.redirect_stdout(out):
+            search.search_cmd(["moving", "image", "--json"])
+        self.assertEqual(calls, [])
+        self.assertEqual(json.loads(out.getvalue())["expanded"], [])
+
     def test_only_what_was_said_is_read(self):
         path = self.transcript(SESSION, [("user", "hello kafka"), ("assistant", "lag is the consumer")])
         self.assertEqual(search.readable_turns("claude", path), [("user", "hello kafka"), ("assistant", "lag is the consumer")])

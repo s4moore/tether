@@ -217,7 +217,12 @@ def session_title(agent, session):
                             if isinstance(c, list):
                                 c = next((p.get("text") for p in c if isinstance(p, dict) and p.get("type") == "text"), "")
                             c = (c or "").strip()
-                            if c and not c.startswith(("<", "Caveat:")):
+                            kind = core.carried_kind(c) if c else None
+                            if kind == "compaction":  # Claude's summary of the session so far: it says what the session is about
+                                gist = core.compaction_gist(c)
+                                if gist:
+                                    return _clean(gist)
+                            elif c and not kind and not c.startswith(("<", "Caveat:")):
                                 return _clean(c)
             else:
                 for path in store.session_paths("copilot", session, home):
@@ -232,7 +237,7 @@ def session_title(agent, session):
                                 continue
                             if e.get("type") == "user.message":
                                 c = ((e.get("data") or {}).get("content") or "").strip()
-                                if c:
+                                if c and not core.carried_kind(c):
                                     return _clean(c)
         except OSError:
             continue

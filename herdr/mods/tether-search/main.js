@@ -2,7 +2,8 @@
 // tether-spaces header. It only calls `tether search` (see `tether --help`). Two ways to search, and either
 // can be used straight away (the free one does not have to come first):
 //   Search words    the words anywhere in the conversations (instant, free)
-//   Search with AI  the same words, then one Claude call ranks the best candidates from short digests; with no
+//   Search with AI  first a small call widens your description into related words (a moving image: animation), then one Claude
+//                   call ranks the best candidates from short digests of what the words and the related words found; with no
 //                   word match it looks at the most recent conversations, so a description works too
 // There is deliberately no "read the best results in full" step here: it costs the most tokens and the AI search
 // is good enough. (`tether search --deep` still exists for the command line.)
@@ -182,7 +183,8 @@ export default class TetherSearch extends View {
     const pill = (state) => div().flex_none().px(6).py(1).rounded(5).border_1().border_color(t.border).text_size(10)
       .text_color(state === "deleted" ? t.blocked : t.dim).child(state === "deleted" ? "archived" : state);
     // The words that matched: the ones the search used, else what was typed.
-    const terms = m?.terms?.length ? m.terms : this.text.toLowerCase().split(/\s+/).filter(Boolean);
+    const related = m?.expanded ?? []; // words the AI added to your description: highlighted too, and named below
+    const terms = [...(m?.terms?.length ? m.terms : this.text.toLowerCase().split(/\s+/).filter(Boolean)), ...related];
     const line = (r) => {
       const expandable = Boolean(r.quote) || r.snippets?.length > 0;
       const open = expandable && this.expanded.has(r.session);
@@ -223,7 +225,7 @@ export default class TetherSearch extends View {
       const words = m.terms?.length ? ` for ${m.terms.join(", ")}` : "";
       if (m.tier === 1) return rows.length ? `${base}${words}. Search with AI ranks these with Claude and can match a description too.`
         : `Nothing in ${plural(m.corpus, "conversation")} has those words${words ? ` (${m.terms.join(", ")})` : ""}. Search with AI can still look at your most recent conversations.`;
-      return `${m.fallback ? `Nothing had those words, so Claude looked at your ${plural(est?.rank_candidates ?? 0, "most recent conversation")}: ` : ""}${base}, ranked by ${m.model}${m.cost_usd ? ` · cost $${m.cost_usd.toFixed(3)}` : ""}.`;
+      return `${m.fallback ? `Nothing had those words, so Claude looked at your ${plural(est?.rank_candidates ?? 0, "most recent conversation")}: ` : ""}${base}, ranked by ${m.model}${m.cost_usd ? ` · cost $${m.cost_usd.toFixed(3)}` : ""}.${related.length ? ` Also looked for: ${related.join(", ")}.` : ""}`;
     };
     const haveList = rows !== null && rows.length > 0;
     return v_flex().id("tether-search").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))

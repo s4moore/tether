@@ -49,9 +49,14 @@ Type words or describe what you remember.
 
 - **Search words** is a free, local match of your exact words over the conversations of open and closed spaces (and, if ticked, the backup of
   archived ones). A possessive ("Acme's") counts as the word; a word of up to three letters ("US") matches only as a whole word.
-- **Search with AI** does the same word match, then sends short digests of the best candidates to one Claude call. You can press it without
+- **Search with AI** first asks a small, cheap model to widen what you typed into related words (a *moving image* also looks for *animation*,
+  *motion*, *gif*, ...; it sends only your search text, and the result names the words it added), runs the word match on both, then sends short
+  digests of the best candidates to one Claude call. You can press it without
   searching words first, and after a words search it shows its token estimate. It only runs when you press it. Only what was said is sent,
   never tool output. If no word matches it looks at your most recent conversations.
+- **Long sessions:** when Claude compacts a session it starts the next part with a summary of the earlier one. tether titles such a session by
+  that summary's first line, counts the summary as a weak hint rather than as words you typed, and shows the AI ranker what the session is about
+  instead of the boilerplate. tether's own "older messages were left out" note when you continue in the other agent is ignored the same way.
 - Click a result to expand its matching text, with the matched words highlighted. **Open** puts the conversation back; an archived space
   is restored first. There is no whole-conversation read in the popup, the costliest step (`tether search --deep` stays on the command line).
 
