@@ -22,6 +22,8 @@ function find(node, id) {
 
 // The sidebar's rail goes by its width, not a flag: dragging its edge narrows it too.
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
+// How wide the sidebar is now (the rows are laid out against it, so a wider sidebar shows more of each name).
+const sideWidth = () => find(layout(), "sidebar")?.size?.px ?? 260;
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -437,12 +439,17 @@ export default class Spaces extends View {
   // Only what's unusual, after the name: "herdr \u00b7 spike \u21912 \u21931". The repo or
   // branch goes when the name already says it (a worktree is named after its branch),
   // and master/main go: nearly every space is on one.
-  gitTail(g, tree, name, t) {
+  // The repo and branch shown after a space's name, only where unusual ("" when there is nothing to say).
+  tailText(g, tree, name) {
     const raw = g.branch ?? "detached";
     const same = (a) => a.toLowerCase() === name.toLowerCase();
     const branch = same(raw) || raw === "master" || raw === "main" ? "" : raw;
     const repo = tree || same(g.name) ? "" : g.name;
-    const where = [repo, branch].filter(Boolean).join(" \u00b7 ");
+    return [repo, branch].filter(Boolean).join(" \u00b7 ");
+  }
+
+  gitTail(g, tree, name, t) {
+    const where = this.tailText(g, tree, name);
     return h_flex()
       .flex_1()
       .min_w(0)
@@ -462,6 +469,10 @@ export default class Spaces extends View {
     const colors = shared("space.colors") ?? {};
     const color = colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
+    // The name gets the row's room: all of it when there is nothing after it, otherwise about two thirds (the rest is for the
+    // repo, branch and ahead/behind). It used to stop at a fixed 150px however wide the sidebar was.
+    const hasTail = Boolean(g && (this.tailText(g, tree, w.name) || g.ahead > 0 || g.behind > 0));
+    const room = sideWidth() - 16 - 16 - (tree ? 44 : 27);
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -508,7 +519,7 @@ export default class Spaces extends View {
           .items_center()
           .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).text_color(t.dim)))
           .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
-          .child(div().flex_shrink(0).max_w(150).truncate().text_color(t.foreground).child(w.name))
+          .child(div().flex_initial().min_w(0).when(hasTail, el => el.max_w(Math.max(90, Math.floor(room * 0.62)))).truncate().text_color(t.foreground).child(w.name))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
       );
   }
