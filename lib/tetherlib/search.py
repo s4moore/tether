@@ -109,6 +109,19 @@ def search_corpus(scopes):
                      "src": src, "tab": e.get("tab_name") or "", "last_used": e.get("last_used") or "",
                      "path": path, "via_backup": via_backup, "cwd": e.get("cwd") or "",
                      "continued_from": (e.get("continued_from") or {}).get("session") or ""})
+        # the parts of this session before Claude compacted it are separate files: searched too, as "earlier part" of the same space
+        for part in backups.earlier_sessions(agent, src):
+            if (agent, part) in seen:
+                continue
+            part_path = transcript_file(agent, part)
+            part_backup = False
+            if not part_path:
+                part_path, part_backup = transcript_file(agent, part, os.path.join(backups.backup_dir(), agent)), True
+            if part_path:
+                seen.add((agent, part))
+                docs.append({"space_id": sid, "space": name or sid, "state": state, "agent": agent, "session": part, "src": part,
+                             "tab": ((e.get("tab_name") or "") + " · earlier part").lstrip(" ·"), "last_used": e.get("last_used") or "",
+                             "path": part_path, "via_backup": part_backup, "cwd": e.get("cwd") or "", "continued_from": ""})
 
     for sid, sp, _addr, e in store.all_links(data):
         state = "open" if live is not None and sid in live else "closed"

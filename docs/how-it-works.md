@@ -154,7 +154,7 @@ files of every linked session into a folder laid out like each agent's home:
 <backup>/claude/projects/<project>/<session>.jsonl      (+ <session>/ subagent files)
 <backup>/claude/file-history/<session>/...  <backup>/claude/session-env/<session>/...
 <backup>/copilot/session-state/<session>/...
-<backup>/manifest.json   { spaces: { <space id>: { name, backed_up, links: [{agent, session, cwd, tab_name, terminal, fork_of?}] } } }
+<backup>/manifest.json   { spaces: { <space id>: { name, backed_up, links: [{agent, session, cwd, tab_name, terminal, fork_of?, earlier?}] } } }
 ```
 
 Files are copied atomically (temp file then rename), skipped when size and mtime are unchanged, never deleted
@@ -166,6 +166,13 @@ rate-limited by the mtime of `<state dir>/last-backup` to once per 6 hours.
 
 **Unused forks.** A fork has no transcript of its own until its first message, so `source_session()` stands in
 for it: backup copies, counts and lists the session it was forked from, and starting the tab restores that one.
+**Compacted sessions.** Claude sometimes starts a session after a compaction with a summary that names the transcript it continues ("read the
+full transcript at: <path>.jsonl"); other compactions happen inside one file (Claude, and always Copilot, which logs `session.compaction_start` /
+`_complete` in the same `events.jsonl`) and lose nothing. `backups.earlier_sessions()` follows those pointers (nearest first, loops and missing
+files stopped) so the chain is read from the files and nothing is stored to keep in step. `tether backup` copies each earlier part too and records
+its ids as `earlier` on the link; `search_corpus` lists them as "earlier part" of the same space; deleting a session's backup removes its earlier
+parts' copies unless another session in the manifest still needs them (forks share parents).
+
 **Deleting a backup.** `tether backup --forget --session <id>` removes one session's copies and its manifest
 links (any session, even a live one: the next backup copies it again); `--forget --id <space>` removes a deleted
 space. Neither touches the agents' own folders. `deleted_spaces()` lists manifest spaces tether no longer links.

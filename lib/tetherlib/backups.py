@@ -1,6 +1,7 @@
 """Backup, restore, export and import of conversations."""
 
 import io
+import itertools
 import json
 import os
 import shutil
@@ -157,6 +158,65 @@ def has_backup(agent, session):
 def available(agent, session):
     """Can this session be resumed: the agent has it, or a backup can put it back."""
     return store.session_exists(agent, session) or has_backup(agent, session)
+
+
+def earlier_sessions(agent, session):
+    """The earlier parts of a Claude session that began after a compaction, nearest first. Such a session starts with a summary that names the
+    transcript it continues, so the chain is read from the files and nothing has to be stored. Only parts that still exist (in Claude's own
+    folder or in the backup) are returned. Copilot compacts inside one session, so it has none."""
+    if agent != "claude":
+        return []
+    chain, seen, current = [], {session}, session
+    for _ in range(25):
+        parent = None
+        for home in (None, os.path.join(backup_dir(), agent)):
+            try:
+                for message in itertools.islice(_first_messages(agent, current, home), 5):
+                    if message.startswith(("<", "Caveat:")):
+                        continue
+                    parent = core.compaction_pointer(message) if core.carried_kind(message) == "compaction" else None
+                    break
+            except OSError:
+                continue
+            if parent:
+                break
+        if not parent or parent in seen or not (store.session_exists(agent, parent) or has_backup(agent, parent)):
+            break
+        chain.append(parent)
+        seen.add(parent)
+        current = parent
+    return chain
+
+
+def _delete_backup_copy(agent, session):
+    """Remove one session's files from the backup folder, and the folders that leave empty. -> bytes removed"""
+    home = os.path.join(backup_dir(), agent)
+    nbytes = 0
+    for path in store.session_paths(agent, session, home):
+        for root, _d, files in os.walk(path):
+            nbytes += sum(os.path.getsize(os.path.join(root, f)) for f in files if not os.path.islink(os.path.join(root, f)))
+        if os.path.isfile(path):
+            nbytes += os.path.getsize(path)
+        store._remove(path)
+        parent = os.path.dirname(path)
+        while os.path.realpath(parent).startswith(os.path.realpath(home) + os.sep):
+            try:
+                os.rmdir(parent)
+            except OSError:
+                break
+            parent = os.path.dirname(parent)
+    return nbytes
+
+
+def _prune_earlier(manifest, agent, candidates):
+    """Remove the backup copies of earlier parts that nothing in the manifest refers to any more (as a session, or as an earlier part of one:
+    forks share them). -> bytes removed. tether's own copies only: the agent's files are never touched."""
+    referenced = set()
+    for sp in manifest.get("spaces", {}).values():
+        for l in sp.get("links", []):
+            referenced.add((l.get("agent"), l.get("session")))
+            referenced.update((l.get("agent"), x) for x in l.get("earlier") or [])
+    return sum(_delete_backup_copy(agent, part) for part in dict.fromkeys(candidates) if (agent, part) not in referenced)
 
 
 def link_summary(e, addr):
@@ -368,7 +428,7 @@ def backup_cmd(args):
             print("nothing to back up: no matching linked spaces")
         return
     t0, dst = time.time(), prepare_backup_dir()
-    copied = skipped = nbytes = sessions = empty = 0
+    copied = skipped = nbytes = sessions = empty = parts = 0
     manifest_path = os.path.join(dst, "manifest.json")
     try:
         with open(manifest_path) as f:
@@ -386,20 +446,25 @@ def backup_cmd(args):
             else:
                 c, k, b = copy_files(files, os.path.join(dst, e["agent"]))
                 copied, skipped, nbytes, sessions = copied + c, skipped + k, nbytes + b, sessions + 1
-            links.append(link_summary(e, addr))
+            # a session that began after a compaction continues an earlier one: that earlier part is history too, and Claude sweeps old files
+            earlier = earlier_sessions(e["agent"], source_session(e))
+            for part in earlier:
+                c, k, b = copy_files(session_files(e["agent"], part), os.path.join(dst, e["agent"]))
+                copied, skipped, nbytes, parts = copied + c, skipped + k, nbytes + b, parts + 1
+            links.append(dict(link_summary(e, addr), **({"earlier": earlier} if earlier else {})))
         spaces[sid] = {"name": sp.get("name") or sid, "links": links, "backed_up": now()}
     tmp = manifest_path + ".tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(manifest, f, indent=2, sort_keys=True)
     os.replace(tmp, manifest_path)
-    usage.record("backup", sessions=sessions, copied=copied, bytes=nbytes, seconds=usage.since(t0), background=quiet)
+    usage.record("backup", sessions=sessions, earlier_parts=parts, copied=copied, bytes=nbytes, seconds=usage.since(t0), background=quiet)
     if "--json" in flags:
-        print(json.dumps({"sessions": sessions, "copied": copied, "skipped": skipped, "bytes": nbytes,
+        print(json.dumps({"sessions": sessions, "earlier_parts": parts, "copied": copied, "skipped": skipped, "bytes": nbytes,
                           "empty": empty, "dir": dst}))
     elif not quiet:
         print(f"backed up {sessions} session(s) to {dst}: {copied} file(s) new or changed "
-              f"({nbytes / 1e6:.1f} MB), {skipped} unchanged" + (f"; {empty} had no transcript yet" if empty else ""))
+              f"({nbytes / 1e6:.1f} MB), {skipped} unchanged" + (f"; {empty} had no transcript yet" if empty else "") + (f"; {parts} earlier part(s) of compacted sessions included" if parts else ""))
 
 
 def deleted_spaces():
@@ -495,29 +560,15 @@ def undelete_space(pick_row):
 
 
 def delete_backup_of_session(agent, session):
-    """Delete ONE session's backup: its copies in the backup folder and its record in the manifest.
-    Allowed for any session, linked or not (the next `tether backup` copies a linked one again); never
+    """Delete ONE session's backup: its copies in the backup folder and its record in the manifest, and the backup copies of its earlier parts
+    that no other session needs. Allowed for any session, linked or not (the next `tether backup` copies a linked one again); never
     touches the agent's own files. -> {name, sessions, bytes}"""
     if agent not in AGENTS or not UUID_RE.match(session or ""):
         raise TetherError("not a valid session")
-    home = os.path.join(backup_dir(), agent)
-    nbytes = removed = 0
-    for path in store.session_paths(agent, session, home):
-        for root, _d, files in os.walk(path):
-            nbytes += sum(os.path.getsize(os.path.join(root, f)) for f in files if not os.path.islink(os.path.join(root, f)))
-        if os.path.isfile(path):
-            nbytes += os.path.getsize(path)
-        store._remove(path)
-        removed = 1
-        parent = os.path.dirname(path)
-        while os.path.realpath(parent).startswith(os.path.realpath(home) + os.sep):
-            try:
-                os.rmdir(parent)
-            except OSError:
-                break
-            parent = os.path.dirname(parent)
+    nbytes = _delete_backup_copy(agent, session)
+    removed = 1 if nbytes else 0
     manifest_path = os.path.join(backup_dir(), "manifest.json")
-    name = None
+    name, earlier = None, []
     try:
         with open(manifest_path) as f:
             manifest = json.load(f)
@@ -526,10 +577,12 @@ def delete_backup_of_session(agent, session):
     if manifest:
         for sid in list(manifest.get("spaces", {})):
             sp = manifest["spaces"][sid]
-            keep = [l for l in sp.get("links", []) if not (l.get("agent") == agent and l.get("session") == session)]
-            if len(keep) != len(sp.get("links", [])):
+            gone = [l for l in sp.get("links", []) if l.get("agent") == agent and l.get("session") == session]
+            keep = [l for l in sp.get("links", []) if l not in gone]
+            if gone:
                 name = name or sp.get("name")
                 removed = removed or 1
+                earlier += [x for l in gone for x in l.get("earlier") or []]
                 if keep:
                     sp["links"] = keep
                 else:
@@ -539,6 +592,7 @@ def delete_backup_of_session(agent, session):
         with os.fdopen(fd, "w") as f:
             json.dump(manifest, f, indent=2, sort_keys=True)
         os.replace(tmp, manifest_path)
+        nbytes += _prune_earlier(manifest, agent, earlier)
     if not removed:
         raise TetherError("the backup has no copy of that session")
     return {"name": name or session[:8], "sessions": 1, "bytes": nbytes}
@@ -562,7 +616,7 @@ def forget_backup(sid, only_session=None):
     others = {(l["agent"], l["session"]) for k, sp in manifest["spaces"].items() if k != sid
               for l in sp.get("links", []) if l.get("agent") in AGENTS and l.get("session")}
     removed = nbytes = 0
-    kept_links = []
+    kept_links, earlier = [], []
     for l in space.get("links", []):
         key = (l.get("agent"), l.get("session"))
         if only_session and key[1] != only_session:
@@ -570,20 +624,8 @@ def forget_backup(sid, only_session=None):
             continue
         if key[0] not in AGENTS or key in linked or key in others:
             continue
-        home = os.path.join(backup_dir(), key[0])
-        for path in store.session_paths(key[0], key[1], home):
-            for root, _d, files in os.walk(path):
-                nbytes += sum(os.path.getsize(os.path.join(root, f)) for f in files if not os.path.islink(os.path.join(root, f)))
-            if os.path.isfile(path):
-                nbytes += os.path.getsize(path)
-            store._remove(path)
-            parent = os.path.dirname(path)
-            while os.path.realpath(parent).startswith(os.path.realpath(home) + os.sep):
-                try:
-                    os.rmdir(parent)
-                except OSError:
-                    break
-                parent = os.path.dirname(parent)
+        nbytes += _delete_backup_copy(key[0], key[1])
+        earlier += [(key[0], x) for x in l.get("earlier") or []]
         removed += 1
     if only_session and kept_links:
         manifest["spaces"][sid]["links"] = kept_links
@@ -594,6 +636,8 @@ def forget_backup(sid, only_session=None):
     with os.fdopen(fd, "w") as f:
         json.dump(manifest, f, indent=2, sort_keys=True)
     os.replace(tmp, manifest_path)
+    for agent in {a for a, _ in earlier}:  # earlier parts of what was removed, unless a session that is left needs them
+        nbytes += _prune_earlier(manifest, agent, [x for a, x in earlier if a == agent])
     return {"id": sid, "name": space.get("name") or sid, "sessions": removed, "bytes": nbytes}
 
 

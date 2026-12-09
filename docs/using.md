@@ -115,6 +115,11 @@ starts one in the background at most every 6 hours.
 - **The backup holds full conversations**, which can contain anything you pasted. It sits in a folder only you can
   read, and `tether backup` refuses to write into a git repository where the folder is not git-ignored. Do not
   commit it, and treat exports like the sensitive files they are.
+- **Compacted sessions keep their history.** When Claude compacts a session it sometimes continues in a new file whose first message is a summary
+  naming the earlier one. `tether backup` follows that pointer and backs up the earlier parts too (they are history, and Claude deletes old
+  files after its retention period), and Search lists them as *earlier part* of the same space. Compaction inside one file (all of Copilot's, and
+  some of Claude's) loses nothing, so there is nothing extra to do. Deleting a session's backup removes its earlier parts' copies unless another
+  session still needs them; your agent's own files are never touched.
 - **Retention is a bonus, not the safeguard.** The installer can set `cleanupPeriodDays` in your
   `~/.claude/settings.json`, but an organisation's managed settings (a local managed file, or server-managed
   settings from the admin console) take precedence and cannot be overridden by you. The backup is the part you

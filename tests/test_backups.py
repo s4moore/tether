@@ -59,6 +59,68 @@ class Sessions(TetherTestCase):
         self.assertEqual(len(json.loads(slurp(manifest))["spaces"]["spLIVE"]["links"]), 2)
         self.assertIn("0 file(s) new or changed", self.say(backups.backup_cmd, []), "second run copies nothing")
 
+    # ---- sessions that began after a compaction: their earlier parts are history too
+    PART1 = "aaaaaaaa-1111-2222-3333-444444444444"
+    PART2 = "bbbbbbbb-1111-2222-3333-444444444444"
+
+    def claude_session(self, session, first, extra=()):
+        path = os.path.join(self.claude, "projects", "-tmp-x", session + ".jsonl")
+        with open(path, "w") as f:
+            for role, text in [("user", first), ("assistant", "ok"), *extra]:
+                f.write(json.dumps({"type": role, "message": {"content": text}}) + "\n")
+        return path
+
+    def summary(self, earlier):
+        return (core.COMPACTION_PREFIX + " that ran out of context.\nSummary:\n1. Primary Request and Intent: x\n"
+                f"If you need specific details from before compaction, read the full transcript at: {self.claude}/projects/-tmp-x/{earlier}.jsonl")
+
+    def chain_of_three(self):
+        """SESSION began after a compaction of PART2, which itself began after a compaction of PART1."""
+        self.claude_session(self.PART1, "the very first question about the billing consumer")
+        self.claude_session(self.PART2, self.summary(self.PART1))
+        self.claude_session(SESSION, self.summary(self.PART2))
+
+    def test_core_reads_the_earlier_transcript_a_summary_names(self):
+        self.assertEqual(core.compaction_pointer(self.summary(self.PART1)), self.PART1)
+        self.assertIsNone(core.compaction_pointer("read the full transcript at: /tmp/not-a-session.jsonl"))
+        self.assertIsNone(core.compaction_pointer("no pointer here"))
+
+    def test_the_earlier_parts_of_a_compacted_session_are_found_by_following_the_pointers(self):
+        self.chain_of_three()
+        self.assertEqual(backups.earlier_sessions("claude", SESSION), [self.PART2, self.PART1])
+        self.assertEqual(backups.earlier_sessions("claude", self.PART1), [])
+        self.assertEqual(backups.earlier_sessions("copilot", SESSION2), [], "Copilot compacts inside one session")
+        os.remove(os.path.join(self.claude, "projects", "-tmp-x", self.PART1 + ".jsonl"))
+        self.assertEqual(backups.earlier_sessions("claude", SESSION), [self.PART2], "a part that no longer exists is not returned")
+        self.claude_session(self.PART2, self.summary(SESSION))  # a loop: no part is returned twice
+        self.assertEqual(backups.earlier_sessions("claude", SESSION), [self.PART2])
+
+    def test_backup_includes_the_earlier_parts_and_records_them_in_the_manifest(self):
+        self.chain_of_three()
+        out = self.say(backups.backup_cmd, [])
+        self.assertIn("2 earlier part(s)", out)
+        for part in (self.PART1, self.PART2):
+            self.assertTrue(os.path.exists(os.path.join(self.backup, "claude", "projects", "-tmp-x", part + ".jsonl")), part)
+        link_record = next(l for l in json.loads(slurp(os.path.join(self.backup, "manifest.json")))["spaces"]["spLIVE"]["links"] if l["session"] == SESSION)
+        self.assertEqual(link_record["earlier"], [self.PART2, self.PART1])
+        self.assertIn("0 file(s) new or changed", self.say(backups.backup_cmd, []), "a second run copies nothing")
+        os.remove(os.path.join(self.claude, "projects", "-tmp-x", self.PART1 + ".jsonl"))  # Claude sweeps it: the copy is what is left
+        self.assertEqual(backups.earlier_sessions("claude", SESSION), [self.PART2, self.PART1])
+
+    def test_deleting_a_sessions_backup_removes_its_earlier_parts_unless_another_session_needs_them(self):
+        self.chain_of_three()
+        other = "cccccccc-1111-2222-3333-444444444444"  # a fork's session that continues PART2 as well
+        self.claude_session(other, self.summary(self.PART2))
+        self.write_state({"spLIVE": {"name": "work", "terminals": {"t1": link("claude", SESSION), "t3": link("claude", other)}}})
+        self.say(backups.backup_cmd, [])
+        copy = lambda part: os.path.join(self.backup, "claude", "projects", "-tmp-x", part + ".jsonl")
+        backups.delete_backup_of_session("claude", SESSION)
+        self.assertFalse(os.path.exists(copy(SESSION)))
+        self.assertTrue(os.path.exists(copy(self.PART2)) and os.path.exists(copy(self.PART1)), "the other session still needs them")
+        backups.delete_backup_of_session("claude", other)
+        self.assertFalse(os.path.exists(copy(self.PART2)) or os.path.exists(copy(self.PART1)), "nothing needs them now")
+        self.assertTrue(os.path.exists(os.path.join(self.claude, "projects", "-tmp-x", self.PART1 + ".jsonl")), "the agent's own files are never touched")
+
     def test_backup_picks_up_a_changed_transcript(self):
         self.say(backups.backup_cmd, [])
         with open(self.transcript, "a") as f:

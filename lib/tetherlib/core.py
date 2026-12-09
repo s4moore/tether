@@ -9,7 +9,7 @@ from datetime import datetime
 from datetime import timezone
 
 
-__version__ = "0.5.3"  # keep in step with the VERSION file (tests check it)
+__version__ = "0.5.4"  # keep in step with the VERSION file (tests check it)
 
 AGENTS = ("claude", "copilot")
 
@@ -267,4 +267,12 @@ def compaction_gist(text, width=160):
     gist = re.sub(r"\s+", " ", re.sub(r"^[\s\-*#\d.]+", "", m.group(1)))
     gist = re.split(r"(?<=[.!?])\s", gist, maxsplit=1)[0]
     return gist[:width].rstrip() + ("…" if len(gist) > width else "")
+
+
+def compaction_pointer(text):
+    """The session id of the earlier transcript a compaction summary names ("read the full transcript at: <path>.jsonl"), or None.
+    Claude starts some sessions after a compaction with such a summary; this is how a session finds the one it continues."""
+    m = re.search(r"transcript at:\s*(\S+?\.jsonl)", text)
+    sid = os.path.basename(m.group(1))[:-len(".jsonl")] if m else ""
+    return sid if UUID_RE.match(sid) else None
 

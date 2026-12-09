@@ -182,6 +182,18 @@ class Searching(TetherTestCase):
         self.assertTrue(backups._titleworthy("please check https://example.com/a/b and tell me what you think"))
         self.assertFalse(backups._titleworthy("https://github.com/org/repo/tree/main/src"))
 
+    def test_the_earlier_parts_of_a_compacted_session_are_searched_too_as_earlier_parts_of_the_same_space(self):
+        part = "aaaaaaaa-1111-2222-3333-444444444444"
+        self.transcript(part, [("user", "the very first question about the kafka consumer lag"), ("assistant", "check the offsets")])
+        recap = (core.COMPACTION_PREFIX + ".\nSummary:\n1. Primary Request and Intent: lag\nread the full transcript at: "
+                 f"{self.claude}/projects/p/{part}.jsonl")
+        self.transcript(SESSION, [("user", recap), ("assistant", "carrying on")])
+        docs = self.corpus(["open", "closed"])  # SESSION is linked in the space "o"
+        self.assertIn(("open", part), docs)
+        self.assertEqual((docs[("open", part)]["space"], docs[("open", part)]["tab"]), ("o", "claude · earlier part"))
+        rows = search.lexical_rank(["kafka", "lag"], list(docs.values()))
+        self.assertEqual(rows[0]["session"], part, "what was said before the compaction can be found")
+
     def test_only_what_was_said_is_read(self):
         path = self.transcript(SESSION, [("user", "hello kafka"), ("assistant", "lag is the consumer")])
         self.assertEqual(search.readable_turns("claude", path), [("user", "hello kafka"), ("assistant", "lag is the consumer")])
