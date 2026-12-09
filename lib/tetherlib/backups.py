@@ -728,16 +728,25 @@ def export_space(args):
         out = os.path.join(out, default)  # a folder: name the file for the space
     out = core.unique_path(out or default)
     links = [(addr, e) for _, _, addr, e in store.all_links({sid: sp})]
+    earlier = {e["session"]: earlier_sessions(e["agent"], e["session"]) for _, e in links}  # parts before Claude compacted the session
     manifest = {"version": 1, "exported": now(), "space": {"name": name, "links": [
-        link_summary(e, addr) for addr, e in links]}}
+        dict(link_summary(e, addr), **({"earlier": earlier[e["session"]]} if earlier[e["session"]] else {})) for addr, e in links]}}
     members, missing = [], 0
-    for _, e in links:
-        files = session_files(e["agent"], e["session"])
+
+    def files_of(agent, session):
+        files = session_files(agent, session)
         if not files:  # the agent has swept it: fall back to the backup
-            files = session_files(e["agent"], e["session"], os.path.join(backup_dir(), e["agent"]))
+            files = session_files(agent, session, os.path.join(backup_dir(), agent))
+        # Copilot's "in use" markers of a running session mean nothing on another machine: left out, or the copy would look busy
+        return [(path, rel) for path, rel in files if not os.path.basename(path).startswith("inuse.")]
+
+    for _, e in links:
+        files = files_of(e["agent"], e["session"])
         if not files:
             missing += 1
         members += [(path, f"files/{e['agent']}/{rel}") for path, rel in files]
+        for part in earlier[e["session"]]:
+            members += [(path, f"files/{e['agent']}/{rel}") for path, rel in files_of(e["agent"], part)]
     fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz") as tar:
         blob = json.dumps(manifest, indent=2).encode()
@@ -748,10 +757,11 @@ def export_space(args):
             tar.add(path, arcname=arc, recursive=False)
     if "--json" in flags:
         print(json.dumps({"path": os.path.abspath(out), "name": name, "sessions": len(links),
-                          "files": len(members), "missing": missing}))
+                          "earlier_parts": sum(len(v) for v in earlier.values()), "files": len(members), "missing": missing}))
         return
-    print(f"exported {name!r}: {len(links)} session(s), {len(members)} file(s) -> {out}"
-          + (f"  ({missing} had no transcript anywhere)" if missing else ""))
+    parts = sum(len(v) for v in earlier.values())
+    print(f"exported {name!r}: {len(links)} session(s)" + (f" and {parts} earlier part(s) of compacted sessions" if parts else "")
+          + f", {len(members)} file(s) -> {out}" + (f"  ({missing} had no transcript anywhere)" if missing else ""))
     print("  this file holds the full conversations (0600). Keep it private; import it with `tether import`.")
 
 
@@ -784,11 +794,11 @@ def import_space(args):
             manifest = json.load(tar.extractfile("manifest.json"))
             links = manifest["space"]["links"]
             for lk in links:
-                if lk["agent"] not in AGENTS or not UUID_RE.match(lk["session"]):
+                if lk["agent"] not in AGENTS or not UUID_RE.match(lk["session"]) or not all(UUID_RE.match(x) for x in lk.get("earlier") or []):
                     raise ValueError("bad link")
         except (KeyError, ValueError, TypeError, AttributeError):
             sys.exit("tether: not a tether export (missing or invalid manifest.json)")
-        wanted = {lk["session"] for lk in links}
+        wanted = {lk["session"] for lk in links} | {x for lk in links for x in lk.get("earlier") or []}
         todo = []
         for m in tar.getmembers():
             if m.name == "manifest.json" or m.isdir():

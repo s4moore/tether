@@ -8,7 +8,7 @@
 // Esc closes.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, closeOverlay, theme, exec, home, notify, pickFolder } from "herdr";
+import { props, closeOverlay, theme, exec, home, notify, pickFolder, pickFiles } from "herdr";
 
 const TETHER = () => `${home()}/.local/bin/tether`;
 const POPUP_HEIGHT = 580;
@@ -40,15 +40,6 @@ function ago(iso) {
 const agentLabel = (a) => (a === "claude" ? "Claude" : "Copilot");
 const mb = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-// macOS file chooser (Herdr only has a folder picker). null: cancelled. Throws on a real failure.
-async function chooseExportFile() {
-  const script = 'POSIX path of (choose file with prompt "Choose a tether export file" of type {"gz", "tgz"})';
-  const r = await exec("/usr/bin/osascript", ["-e", script], { timeout: 600000 });
-  if (r.code === 0) return r.stdout.trim() || null;
-  if (/cancel/i.test(r.stderr)) return null;
-  throw new Error(r.stderr.trim() || "the file chooser failed; from a terminal: tether import <file>");
-}
 
 export default class TetherBackups extends View {
   init(_props, cx) {
@@ -137,45 +128,58 @@ export default class TetherBackups extends View {
     }, cx);
   }
 
-  async importPick(cx) {
+  // Herdr's own file picker (any platform). It runs inside cx.spawn and uses that cx: the click's own cx is no longer good after an await.
+  importPick(cx) {
     if (this.busy) return;
-    try {
-      const path = await chooseExportFile();
-      if (path) await this.importPath(path, cx);
-    } catch (e) {
-      this.error = String(e?.message ?? e);
-      cx.notify();
-    }
+    cx.spawn(async (cx) => {
+      try {
+        const picked = await pickFiles({ prompt: "Import" });
+        if (picked?.length) await this.importPath(picked[0], cx);
+      } catch (e) {
+        this.error = String(e?.message ?? e);
+        cx.notify();
+      }
+    });
   }
 
   importPath(path, cx) {
     if (!path) return;
     return this.work("Importing…", async () => {
       const r = await tetherJson(["import", path, "--json"]);
-      notify({ title: `Imported “${r.name}”`, body: "It is a closed space now: reopen it from the history button (clock).", level: "success" });
-      return `Imported “${r.name}” (${plural(r.sessions, "session")}). Reopen it from the history button.`;
+      try {  // put it to use at once: its tabs come back and each agent resumes its conversation
+        await tether(["open", "--id", r.id, "-y"], 120000);
+        notify({ title: `Imported “${r.name}”`, body: `${plural(r.sessions, "session")} restored and the space is open.`, level: "success" });
+        return `Imported “${r.name}” (${plural(r.sessions, "session")}) and opened it.`;
+      } catch (e) {
+        notify({ title: `Imported “${r.name}”`, body: "It could not be opened yet; reopen it from the history button (clock).", level: "warning" });
+        return `Imported “${r.name}” (${plural(r.sessions, "session")}), but could not open it (${String(e?.message ?? e).slice(0, 120)}). Reopen it from the history button.`;
+      }
     }, cx);
   }
 
-  async exportHere(cx) {
+  // Choose a folder, then write the export there. All of it runs inside cx.spawn and uses that cx (the click's own cx is no longer good after the
+  // folder picker has been waited on, which made this do nothing at all), and a failure is shown instead of swallowed.
+  exportHere(cx) {
     if (this.busy) return;
     const p = props() ?? {};
-    const folder = await pickFolder({ prompt: "Export here" }).catch(() => null);
-    if (!folder) return;
-    this.busy = "Exporting…";
-    this.error = null;
-    cx.notify();
-    try {
-      const r = await tetherJson(["export", "--id", p.id, "-o", folder, "--json"]);
-      exec("/usr/bin/open", ["-R", r.path]).catch(() => {});
-      notify({ title: `Exported “${r.name}”`, body: `${r.path}\n${plural(r.sessions, "session")}, full conversations: keep it private.`, level: "success" });
-      closeOverlay(p.overlay);
-      return;
-    } catch (e) {
-      this.error = String(e?.message ?? e);
-    }
-    this.busy = null;
-    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const folder = await pickFolder({ prompt: "Export here" });
+        if (!folder) return;
+        this.busy = "Exporting…";
+        this.error = null;
+        cx.notify();
+        const r = await tetherJson(["export", "--id", p.id, "-o", folder, "--json"]);
+        exec("/usr/bin/open", ["-R", r.path]).catch(() => {});
+        notify({ title: `Exported “${r.name}”`, body: `${r.path}\n${plural(r.sessions, "session")}${r.earlier_parts ? ` and ${plural(r.earlier_parts, "earlier part")}` : ""}, full conversations: keep it private.`, level: "success" });
+        closeOverlay(p.overlay);
+        return;
+      } catch (e) {
+        this.error = String(e?.message ?? e);
+      }
+      this.busy = null;
+      cx.notify();
+    });
   }
 
   key(e, cx) {
@@ -250,7 +254,7 @@ export default class TetherBackups extends View {
         this.row === null ? "Checking what tether has linked…"
           : links.length > 0 ? `${plural(links.length, "session")} (${[...new Set(links.map((l) => l.agent))].join(" · ")}) go into one file: the links, and the full conversations.`
             : "tether has no sessions linked to this space, so there is nothing to export."))
-      .child(div().text_size(11.5).text_color(t.dim).child("The file contains everything said in those conversations, including anything you pasted. Keep it private. Import it on another machine from the Backups popup."))
+      .child(div().text_size(11.5).text_color(t.dim).child("The file contains everything said in those conversations, including anything you pasted. Keep it private. On the other machine, press + and choose Import from a file…."))
       .when(this.error, (el) => el.child(div().text_size(12).text_color(t.blocked).child(this.error)))
       .child(div().flex_1())
       .child(h_flex().justify_end().gap(8)

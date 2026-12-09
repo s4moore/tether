@@ -68,7 +68,7 @@ Type words or describe what you remember.
 
 ### Backups
 
-A status line (sessions backed up, size, last backup), **Back up all**, **Import…** (macOS file chooser), then every backed-up session by
+A status line (sessions backed up, size, last backup), **Back up all**, **Import…** (Herdr's file picker; same as *Import from a file…* in the **+** dialog), then every backed-up session by
 space, tab, the first thing you asked, agent, age and size.
 
 - **Open** (or click the row) puts the session in a new tab of its space, restoring the transcript first if the agent lost it.
@@ -86,8 +86,16 @@ keeps its older name). **Delete…** is permanent: it asks first, then removes t
 
 ### Export
 
-**Export…** writes `tether-export-<space>-<date>.tar.gz` (mode 0600) to a folder you choose and reveals it in Finder. Import through the UI is
-macOS-only; `tether import <file>` works anywhere.
+**Export…** asks for a folder, writes `tether-export-<space>-<date>.tar.gz` (mode 0600) there and reveals it in Finder. The file holds the space's
+links and the full conversations of every session linked in it, plus the earlier parts of any Claude session that began after a compaction. Copilot's
+"in use" markers are left out, so the copy does not look busy on the other machine. It contains everything that was said: keep it private.
+
+### Import
+
+Press **+** and choose **Import from a file…** (or **Import…** in the Backups popup), pick the export file, and the space is imported and opened at
+once: its tabs come back and each agent resumes its conversation. If it cannot be opened (for example a folder it used does not exist on this
+machine), it stays as a closed space you can reopen from the clock button. From a terminal: `tether import <file>`, then `tether open <name>`.
+Import never overwrites a conversation this machine already has, and renames the space if the name is taken.
 
 ## Your conversations and backups
 
@@ -108,8 +116,8 @@ starts one in the background at most every 6 hours.
   copies it back from the backup before resuming. `tether restore` does the same for every linked session.
   It never overwrites a file the agent still has.
 - **Move a space to another machine:** `tether export <space>` writes one `.tar.gz` (mode 0600) with the
-  links and the conversations (from the agent, or from the backup if the agent has deleted them).
-  On the other machine `tether import <file>` unpacks it as a closed space, then `tether open <name>` rebuilds
+  links and the conversations (from the agent, or from the backup if the agent has deleted them), earlier parts of compacted sessions included.
+  On the other machine press **+** → **Import from a file…**, or run `tether import <file>` (a closed space) and `tether open <name>` to rebuild
   it. Import only accepts files for the sessions listed in the bundle and never overwrites an existing one.
 - A fork nobody has typed in yet has no transcript of its own (Claude writes one with the first message), so it is backed up through the session it was forked from; the manifest records `fork_of`, and starting the tab restores that session if it has gone.
 - **The backup holds full conversations**, which can contain anything you pasted. It sits in a folder only you can

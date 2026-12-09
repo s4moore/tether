@@ -1,15 +1,18 @@
 // New tether space: asks for a name (required, unique), then makes the space and
 // starts a persistent, tether-linked agent session in it (Claude, or Copilot if that is the default_agent setting). Enter creates, Esc cancels.
-// Opened by tether-spaces' "+" with props { }. Shift-click on "+" skips all this.
+// Opened by tether-spaces' "+" with props { }. Shift-click on "+" skips all this. "Import from a file…" brings in a space
+// exported on another machine (`tether export`): it is imported and opened at once.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { run, props, closeOverlay, theme, spaces, exec, home } from "herdr";
+import { run, props, closeOverlay, theme, spaces, exec, home, notify, pickFiles } from "herdr";
 
 const norm = (s) => s.trim().replace(/\s+/g, " ").toLowerCase();
 
 export default class SpaceNew extends View {
   init(_props, cx) {
     this.text = "";
+    this.busy = null;  // "Importing…" while a space is being imported
+    this.error = null;
     this.closed = []; // names of closed spaces tether still knows
     this.agent = "claude"; // the default_agent setting, read below
     this.input = InputState.new({ value: "" });
@@ -58,6 +61,38 @@ export default class SpaceNew extends View {
     run("space.new", { name: this.text.trim(), argv: [`${home()}/.local/bin/tether`, this.agent] });
   }
 
+  // Import a space exported on another machine (or earlier here): choose its file, then it is imported and opened at once. Runs inside
+  // cx.spawn and uses that cx (the click's own is no longer good after waiting on the picker), and a failure is shown, not swallowed.
+  importFile(cx) {
+    if (this.busy) return;
+    const p = props() ?? {};
+    const tether = `${home()}/.local/bin/tether`;
+    cx.spawn(async (cx) => {
+      try {
+        const picked = await pickFiles({ prompt: "Import" });
+        if (!picked?.length) return;
+        this.busy = "Importing…";
+        this.error = null;
+        cx.notify();
+        const r = await exec(tether, ["import", picked[0], "--json"], { timeout: 300000 });
+        if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim().replace(/^tether: /, ""));
+        const out = JSON.parse(r.stdout);
+        const o = await exec(tether, ["open", "--id", out.id, "-y"], { timeout: 120000 });
+        if (o.code !== 0) {
+          notify({ title: `Imported “${out.name}”`, body: "It could not be opened yet; reopen it from the history button (clock).", level: "warning" });
+        } else {
+          notify({ title: `Imported “${out.name}”`, body: `${out.sessions} session${out.sessions === 1 ? "" : "s"} restored and the space is open.`, level: "success" });
+        }
+        closeOverlay(p.overlay);
+        return;
+      } catch (e) {
+        this.error = String(e?.message ?? e).slice(0, 300);
+      }
+      this.busy = null;
+      cx.notify();
+    });
+  }
+
   key(e, cx) {
     if (e.key === "escape") { closeOverlay(props().overlay); cx.stop_propagation(); }
   }
@@ -84,8 +119,11 @@ export default class SpaceNew extends View {
       .child(div().pt(6).text_size(11.5).text_color(problem ? t.blocked : t.dim)
         .child(problem || "Use something specific to the task, so you can find it again later. You can rename it any time."))
       .child(div().pt(8).text_size(11).text_color(t.dim).child(`Starts a ${this.agent === "copilot" ? "Copilot" : "Claude"} session that tether keeps linked to this space.`))
-      .child(h_flex().pt(20).gap(8).justify_end()
+      .when(Boolean(this.busy || this.error), (el) => el.child(div().pt(8).text_size(11.5).text_color(this.error ? t.blocked : t.dim).child(this.error || this.busy)))
+      .child(h_flex().pt(16).gap(8).items_center()
+        .child(button("sn-import", "Import from a file…", false, !this.busy, (_e, cx) => this.importFile(cx)))
+        .child(div().flex_1())
         .child(button("sn-cancel", "Cancel", false, true, () => closeOverlay(p.overlay)))
-        .child(button("sn-create", "Create", true, ok, () => this.submit())));
+        .child(button("sn-create", "Create", true, ok && !this.busy, () => this.submit())));
   }
 }

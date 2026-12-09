@@ -121,6 +121,39 @@ class Sessions(TetherTestCase):
         self.assertFalse(os.path.exists(copy(self.PART2)) or os.path.exists(copy(self.PART1)), "nothing needs them now")
         self.assertTrue(os.path.exists(os.path.join(self.claude, "projects", "-tmp-x", self.PART1 + ".jsonl")), "the agent's own files are never touched")
 
+    def test_export_carries_the_linked_sessions_and_the_earlier_parts_and_leaves_out_in_use_markers(self):
+        self.chain_of_three()
+        for name in ("inuse.123.lock", "inuse.123.hold"):
+            with open(os.path.join(os.path.dirname(self.copilot_file), name), "w") as f:
+                f.write("busy")
+        target = os.path.join(self.dir, "out")
+        os.makedirs(target)
+        out = self.say(backups.export_space, ["--id", "spLIVE", "-o", target, "--json"])
+        result = json.loads(out)
+        self.assertEqual((result["sessions"], result["earlier_parts"], result["missing"]), (2, 2, 0))
+        with tarfile.open(result["path"]) as tar:
+            names = tar.getnames()
+            manifest = json.load(tar.extractfile("manifest.json"))
+        for session in (SESSION, self.PART1, self.PART2):
+            self.assertIn(f"files/claude/projects/-tmp-x/{session}.jsonl", names)
+        self.assertIn(f"files/copilot/session-state/{SESSION2}/events.jsonl", names)
+        self.assertFalse([n for n in names if "inuse." in n], "a copy must not look busy on another machine")
+        claude_link = next(l for l in manifest["space"]["links"] if l["session"] == SESSION)
+        self.assertEqual(claude_link["earlier"], [self.PART2, self.PART1])
+
+    def test_import_restores_the_earlier_parts_and_refuses_files_that_are_not_listed(self):
+        self.chain_of_three()
+        target = os.path.join(self.dir, "out")
+        os.makedirs(target)
+        path = json.loads(self.say(backups.export_space, ["--id", "spLIVE", "-o", target, "--json"]))["path"]
+        for session in (SESSION, self.PART1, self.PART2):
+            os.remove(os.path.join(self.claude, "projects", "-tmp-x", session + ".jsonl"))
+        result = json.loads(self.say(backups.import_space, [path, "--json"]))
+        self.assertEqual(result["sessions"], 2)
+        for session in (SESSION, self.PART1, self.PART2):
+            self.assertTrue(os.path.exists(os.path.join(self.claude, "projects", "-tmp-x", session + ".jsonl")), session)
+        self.assertEqual(backups.earlier_sessions("claude", SESSION), [self.PART2, self.PART1], "the chain is readable again from the restored files")
+
     def test_backup_picks_up_a_changed_transcript(self):
         self.say(backups.backup_cmd, [])
         with open(self.transcript, "a") as f:

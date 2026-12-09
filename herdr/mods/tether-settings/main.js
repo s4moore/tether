@@ -60,7 +60,7 @@ export default class Settings extends View {
     if (this.busy) return;
     cx.spawn(async (cx) => {
       try {
-        const folder = await pickFolder({ prompt: "Save summary here" }).catch(() => null);
+        const folder = await pickFolder({ prompt: "Save summary here" });
         if (!folder) return;
         this.busy = true;
         cx.notify();

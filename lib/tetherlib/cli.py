@@ -121,9 +121,11 @@
                                      does this by itself when a linked transcript has gone.
                                      --session <id> [--agent claude|copilot] restores that one session
                                      (even if no space links it any more).
-    tether export <space> [-o file]  bundle a space's links + transcripts into one .tar.gz (private, 0600).
+    tether export <space> [-o file]  bundle a space's links + transcripts into one .tar.gz (private, 0600), earlier parts
+                                     of compacted Claude sessions included.
                                      -o may be a folder; --id <space-id>; --json prints the file's path.
-    tether import <file> [--name N]  restore such a bundle as a closed space; then `tether open <name>`
+    tether import <file> [--name N]  restore such a bundle as a closed space; then `tether open <name>` (in Herdr: + then
+                                     Import from a file…, which imports and opens it in one step)
 
 How it works
   * A link belongs to a terminal: space id + terminal address (t1, t5, ...) + agent + session.

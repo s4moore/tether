@@ -6,7 +6,7 @@ The short version is in the [README](../README.md#install). This page has the de
 
 | Needed | Why | Notes |
 |---|---|---|
-| macOS | what tether is developed on (see *Developed and tried with*) | Linux is untested; tether uses `fcntl` and `ps`, so Windows is out. Import via the UI uses a macOS file chooser |
+| macOS | what tether is developed on (see *Developed and tried with*) | Linux is untested; tether uses `fcntl` and `ps`, so Windows is out. |
 | [Herdr](https://herdr.dev/download) | spaces, `herdr-app`, `hc` | `curl -fsSL https://releases.herdr.dev/app/install.sh \| sh`. Launch it once (it creates its config folder), then quit it. The installer shows this command if Herdr is missing |
 | Python 3.9+ | runs `tether` (standard library only) | the macOS system `python3` is fine; on a new Mac the first use prompts to install the Xcode Command Line Tools (`xcode-select --install`) |
 | `claude` CLI | the agent | `copilot` is optional (only `tether copilot` needs it) |
@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/s4moore/tether/main/get.sh | sh
 
 Quit Herdr first: it rewrites its `shared.json` when it quits, and the installer refuses to run while it is
 open. The script downloads the release tarball, **checks it against the published SHA-256**, and runs the
-installer from it. For a specific version: `curl -fsSL .../get.sh | TETHER_VERSION=0.5.4 sh`.
+installer from it. For a specific version: `curl -fsSL .../get.sh | TETHER_VERSION=0.5.5 sh`.
 
 **Prefer to read it first?** Piping a script into a shell asks you to trust it. Either read `get.sh`
 ([source](../get.sh)) and `install.sh`, or do it by hand:

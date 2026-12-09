@@ -106,7 +106,7 @@ export default class Spaces extends View {
       run("space.new", machine === undefined ? {} : { machine: machine ?? "" });
       return;
     }
-    openOverlay({ mod: "tether-new-space", kind: "dialog", width: 440, height: 250 });
+    openOverlay({ mod: "tether-new-space", kind: "dialog", width: 440, height: 280 });
   }
 
   history() {
@@ -545,7 +545,7 @@ export default class Spaces extends View {
             .tooltip("Reopen a previous space")
             .on_click(() => this.history()).child(svg("mods/workspace-chrome/clock.svg").size(14)))
           .child(div().id("space-new").size(collapsed ? 24 : 26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
-            .tooltip("New space with a tether agent session (the agent is a setting). Shift-click for a plain space with no tether.")
+            .tooltip("New space with a tether agent session (the agent is a setting). Shift-click for a plain space with no tether. The dialog can also import an exported space.")
             .on_click((e) => this.newSpace(e, undefined)).child(svg("mods/workspace-chrome/plus.svg").size(14)))))
       .child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).overflow_y_scrollbar().mode("always")
         .on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })

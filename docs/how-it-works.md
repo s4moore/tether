@@ -180,7 +180,7 @@ space. Neither touches the agents' own folders. `deleted_spaces()` lists manifes
 **Restore.** `launch` looks for the backup copy when a linked transcript is missing and copies it back with
 `overwrite=False`. `tether restore` does the same for every linked session.
 
-**Export / import.** The bundle is a `.tar.gz` (written `0600`) with `manifest.json` (`{space: {name, links}}`)
+**Export / import.** The bundle is a `.tar.gz` (written `0600`) with `manifest.json` (`{space: {name, links}}`; a link may list `earlier` parts, which are exported and, on import, allowed like the session itself)
 and `files/<agent>/<path relative to that agent's home>`. Import is strict because the file comes from outside:
 only regular files, no absolute paths or `..`, only paths that belong to a session id listed in the manifest
 (`projects/<p>/<id>.jsonl`, `projects/<p>/<id>/…`, `file-history/<id>/…`, `session-env/<id>/…`,
@@ -332,6 +332,7 @@ The space and tab menus keep Herdr's own menu look (they are copies of its `menu
 |---|---|---|
 | `tether-spaces` | `tether touch <space-id>` on every space switch; `tether adopt --json` every 30 s | |
 | `tether-new-space` | `tether list --json`; launches `tether claude` as the new space's program | `closed`, `name` |
+| `tether-new-space` (Import from a file…) | Herdr's `pickFiles`; `tether import <file> --json`; `tether open --id <id> -y` | `id`, `name`, `sessions` |
 | `tether-history` | `tether list --json`; `tether open --id <id> -y`; `tether delete --id <id> -y` (the trash icon) | `closed`, `last_used`, `name`, `forked_from`, `links[].agent/transcript/recoverable` |
 | `tether-settings` | `tether config --json`; `tether config set <key> <value\|default>` | `key group label help type choices default value source env editable privacy` |
 | `tether-new-space` (default agent) | `tether config get default_agent` | one word |
@@ -341,7 +342,7 @@ The space and tab menus keep Herdr's own menu look (they are copies of its `menu
 | `tether-menu` | (Learn from this space and Review learned facts) opens `tether-context-review`; `tether continue --tab <tab-id>` (tab menu: Continue in Copilot / Claude); `tether list --json` (which agent a tab has); `tether backup --id <id> --json` (Back up now); `tether fork --id <id> -y` (Fork); `tether delete --id <id> -y --close` (Archive; "nothing linked" falls back to a plain close) | `sessions`, `bytes` |
 | `tether-backups` (popup) | `backup --status --json`, `backup --list --json`, `backup --json`, `open-session <id> --agent <a>`, `backup --forget --session <id> --agent <a> [--everything] --json`, `import <file> --json` | status: `dir exists auto last_backup bytes linked backed_up missing recoverable`; rows: `space_id space tab agent session title in_agent in_backup linked bytes last_used` |
 | `tether-backups` (delete dialog, `props.mode = "delete"`, from the menu's Delete…) | `tether list --json` (what is linked; `tab_open` says whether a link's tab still exists); `tether delete --id <id> --sessions --close -y` (the space, its conversations and their backup copies; nothing is kept) | exit 3 and a message if a session is still running |
-| `tether-backups` (export dialog) | `tether list --json`; `tether export --id <id> -o <folder> --json` | `path name sessions files missing` |
+| `tether-backups` (export dialog) | `tether list --json`; `tether export --id <id> -o <folder> --json` | `path name sessions earlier_parts files missing` |
 | `tether-search` | `tether search <text> --scope <list> --json [--rank]`; `--deep --sessions <ids>`; `tether open-session <id> --agent <a>` (Open), then `space.select` for a result in an open space | `tier estimate results[] corpus model cost_usd fallback` |
 | `tether-tabs`, `tether-new-menu` | none: the "+" starts Claude Code / Copilot with argv `[tether, claude\|copilot]` | |
 
@@ -388,7 +389,7 @@ only while the shipped pieces they point at still exist.
 | `skills/tether/SKILL.md` | `~/.claude/skills/tether/` | Claude Code skill, so an agent can run `tether link/status/...` |
 | `skills/tether-context/SKILL.md` | `~/.claude/skills/tether-context/` | Skill that tells agents how to look up and remember facts with `tether context` |
 | `herdr/mods/tether-spaces` | `~/.config/herdr-app/mods/` | Clone of Herdr's `spaces` mod: the sidebar list, a "+" that starts a tether Claude space, a history button, a backups button, and `touch` on every space switch |
-| `herdr/mods/tether-new-space` | same | Name dialog for a new space; runs `tether claude` in it |
+| `herdr/mods/tether-new-space` | same | Name dialog for a new space; runs `tether claude` in it, and has *Import from a file…* |
 | `herdr/mods/tether-history` | same | Closed spaces tether still has sessions for; click to reopen |
 | `herdr/mods/tether-menu` | same | Clone of `menu`: space context menu; Close does not ask; adds Fork, Back up now, Export…, **Archive** and **Delete…** (a tab's menu gets **Continue in Copilot** / **Continue in Claude**) (no dialog: it takes a backup and unlinks the space, the same as `tether delete`, so the archive button can bring it back) |
 | `herdr/mods/tether-tabs`, `tether-new-menu` | same | Clones of Herdr's `tabs` and `new-menu`: the "+" at the top right starts Claude Code and Copilot **through tether**, so the tab is linked to its session from the first moment. Other agents start as before |
