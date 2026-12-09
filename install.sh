@@ -116,6 +116,7 @@ if [ "$MODE" = uninstall ]; then
   fi
   backup "$HERDR_DIR/layouts/$LAYOUT_NAME.json"; rm -f "$HERDR_DIR/layouts/$LAYOUT_NAME.json"
   for m in ${mods[@]+"${mods[@]}"}; do backup "$HERDR_DIR/mods/$m"; rm -rf "$HERDR_DIR/mods/$m"; done
+  rm -f "$STATE_DIR/dev-install"
   backup "$BIN_DIR/tether"; rm -f "$BIN_DIR/tether"
   backup "$LIB_DIR/tetherlib"; rm -rf "${LIB_DIR:?}/tetherlib"
   for skill in tether tether-context; do
@@ -235,6 +236,14 @@ fi
 
 # ---- conversation backups and optional Claude retention ----
 mkdir -p "$STATE_DIR"
+# Remember whether this install came from a git clone (someone developing tether) or from a release: `tether update` refuses to
+# put a release over a clone's install (and the Settings window says so), since that would replace what is being tried out.
+if [ -e "$HERE/.git" ]; then
+  printf '%s\n' "$HERE" > "$STATE_DIR/dev-install"
+  say "installed from a clone ($HERE): 'tether update' will not replace it; update with git pull and ./install.sh"
+else
+  rm -f "$STATE_DIR/dev-install"
+fi
 if [ -e "$STATE_DIR/config.json" ]; then
   say "keeping your existing $STATE_DIR/config.json"
 else

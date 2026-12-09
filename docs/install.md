@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/s4moore/tether/main/get.sh | sh
 
 Quit Herdr first: it rewrites its `shared.json` when it quits, and the installer refuses to run while it is
 open. The script downloads the release tarball, **checks it against the published SHA-256**, and runs the
-installer from it. For a specific version: `curl -fsSL .../get.sh | TETHER_VERSION=0.6.1 sh`.
+installer from it. For a specific version: `curl -fsSL .../get.sh | TETHER_VERSION=0.6.2 sh`.
 
 **Prefer to read it first?** Piping a script into a shell asks you to trust it. Either read `get.sh`
 ([source](../get.sh)) and `install.sh`, or do it by hand:
@@ -71,7 +71,8 @@ the same command resumes later. `tether doctor` checks the whole setup and says 
 **Upgrade.** In Herdr: when a new release is out, the **gear** gets a blue dot; open it, go to *Updates* and press **Update**. From a terminal:
 `tether update` (`tether update --check` only looks; `-y` skips the question). Both download the release's `get.sh` and run it, so it is the
 same checksum-verified install as the one-line command, and it works while Herdr is running (it says so if a new window was added and Herdr
-needs a restart to show it). Or quit Herdr, run the install line again, or `git pull` and `./install.sh`. Your links and conversation backups are
+needs a restart to show it). If tether was installed from a git clone (`./install.sh` in a clone), `tether update` refuses and Settings shows no Update button, so a release never replaces
+work in progress: `git pull` and `./install.sh` in the clone, or `tether update --force` to install the release anyway. Or quit Herdr, run the install line again, or `git pull` and `./install.sh`. Your links and conversation backups are
 not touched.
 
 **The update check.** Once a day, tether asks github.com for the address of the latest release (an anonymous request: no version, no

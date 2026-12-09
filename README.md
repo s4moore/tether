@@ -23,7 +23,7 @@ curl -fsSL https://raw.githubusercontent.com/s4moore/tether/main/get.sh | sh
 ```
 
 Quit Herdr first. The script downloads the release, **checks it against the published SHA-256**, and runs the installer. For a specific
-version: `curl -fsSL .../get.sh | TETHER_VERSION=0.6.1 sh`.
+version: `curl -fsSL .../get.sh | TETHER_VERSION=0.6.2 sh`.
 
 **Rather read it first?** Piping a script into a shell asks you to trust it. Read [`get.sh`](get.sh) and `install.sh`, or:
 
@@ -97,7 +97,7 @@ and the **gear** for settings. Everything else is a right-click on a space or a 
 | [Troubleshooting](docs/troubleshooting.md) | common problems and their fixes |
 | [How it works](docs/how-it-works.md) | design, contracts between the mods and the command, repository layout |
 | [Review notes](docs/review.md) | design decisions and known limitations |
-| [Developing](CONTRIBUTING.md) | tests, working on a popup, releasing |
+| [Developing](CONTRIBUTING.md) | contributing a change, trying it, tests, working on a popup, releasing |
 
 ## Licence
 

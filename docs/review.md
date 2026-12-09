@@ -122,6 +122,7 @@ Why tether is built the way it is, what has been checked, and where it can let y
 - **One network call, anonymous, on by default, switchable.** The update check reads where GitHub's `/releases/latest` redirects: no version or identifier is sent.
   The privacy section of the README states it and `update_check` turns it off.
 - **Updating reuses `get.sh`** rather than a second installer, so the checksum is always checked; the cost is that it trusts GitHub's release assets, as the one-line install does.
+- **A clone's install is protected from an update**: `install.sh` leaves a `dev-install` marker when run from a git clone and `tether update` refuses without `--force`. It protects the *installed* copy of work in progress (the clone itself is never touched). A clone that is later deleted is ignored; someone who copies files by hand rather than using `install.sh` is not detected.
 - **Updating under a running Herdr** is allowed (the installer's refusal exists because of `shared.json`, whose tether key an update does not change). A *new* mod folder still needs a Herdr restart; the command says so.
 
 ## Known limitations

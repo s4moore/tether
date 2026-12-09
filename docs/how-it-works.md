@@ -250,6 +250,10 @@ installer's questions answer "no") and with `HERDR_ALLOW_RUNNING=1`: the install
 `shared.json`, which on an update already has its value. It compares the `tether-*` mod folders before and after and reports `restart` if
 a new one appeared (a running Herdr only reloads mods it already knows).
 
+`install.sh` writes `dev-install` (the clone's path) into the state folder when its source has a `.git` entry, and deletes it when it does not (a release
+tarball has none), so the marker means "the installed copy came from a clone". `update.dev_clone()` reads it (a path that no longer exists is
+ignored); `tether update` refuses without `--force`, and `status` reports it as `clone`, which hides the Update button and the blue dot.
+
 ## Context store
 
 `tether context` is a small tree of plain files, read by agents on demand, built so a lookup costs the same however much is

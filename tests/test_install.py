@@ -141,6 +141,30 @@ class Installer(Sandbox):
             self.assertNotIn("older than", r.stderr)
             self.assertNotIn("tested with", r.stdout + r.stderr)
 
+    def source_copy(self, clone):
+        """A copy of this tree to install from: with a .git folder it looks like a clone, without one like an unpacked release."""
+        dest = os.path.join(self.home, "src-clone" if clone else "src-release")
+        shutil.copytree(ROOT, dest, ignore=shutil.ignore_patterns(".git", "dist", "__pycache__"))
+        if clone:
+            os.makedirs(os.path.join(dest, ".git"))
+        return dest
+
+    def test_an_install_from_a_clone_is_remembered_and_one_from_a_release_clears_it(self):
+        marker = os.path.join(self.home, ".local", "state", "tether", "dev-install")
+        clone = self.source_copy(True)
+        r = self.run_install(TETHER_SRC=clone)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        with open(marker) as f:
+            self.assertEqual(f.read().strip(), clone)
+        self.assertIn("installed from a clone", r.stdout)
+        r = self.run_install(TETHER_SRC=self.source_copy(False))
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertFalse(os.path.exists(marker), "installing a release is what ends being a developer install")
+        self.run_install(TETHER_SRC=clone)
+        self.assertTrue(os.path.exists(marker))
+        self.assertEqual(self.run_install("--uninstall", TETHER_SRC=clone).returncode, 0)
+        self.assertFalse(os.path.exists(marker))
+
     def test_uninstall_removes_what_was_installed_and_keeps_the_data(self):
         self.assertEqual(self.run_install().returncode, 0)
         os.makedirs(os.path.join(self.home, ".local", "share", "tether", "backups"))

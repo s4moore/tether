@@ -18,6 +18,40 @@ VERSION            the version, read by the release workflow and the installer (
 
 The full table, with what each file installs to, is in [docs/how-it-works.md](docs/how-it-works.md#what-is-in-this-repository).
 
+## Contributing a change
+
+You do not need the installed copy to contribute, and the one-line install (a release download, no git history) is not a place to start from.
+Work in a clone of your own fork:
+
+1. **Fork** [s4moore/tether](https://github.com/s4moore/tether) on GitHub, clone your fork, and make a branch.
+2. **Try the change** (below). Most changes can be tried without installing anything.
+3. **Run the tests:** `python3 -m unittest discover -s tests` and `scripts/test.sh` (no Herdr or Claude needed).
+4. **Keep the docs in step** (see *Changing behaviour?* below: `tests/test_docs.py` fails when a command or variable is undocumented).
+5. **Open a pull request** to `main`. The `tests` workflow runs on it; the template lists what a reviewer will look for.
+
+### Trying a change
+
+- **A change to the `tether` command or `lib/tetherlib/`:** run it straight from the clone, no install: `./bin/tether <command>`. Point it at a
+  scratch state folder so your real links and settings are untouched: `TETHER_STATE_DIR=$(mktemp -d) ./bin/tether list`. Commands that talk to
+  Herdr (`open`, `delete`, `fork`) still reach your real Herdr.
+- **A change to a popup or menu (`herdr/mods/`):** these only run inside Herdr, so install the clone: quit Herdr and run `./install.sh`
+  (or, for an edit to an existing mod only, `HERDR_ALLOW_RUNNING=1 ./install.sh` with Herdr open: it reloads a changed `main.js` the next time
+  the popup is opened; a *new* mod folder needs a restart). What it replaces is copied to `~/.tether-backups` first.
+  `herdr-app do mod.open --name tether-settings` opens a mod and `herdr-app shot file.png` captures it.
+- **To go back to a release:** `tether update --force` (or the one-line install) puts the released version over a clone's install.
+
+### Keeping work safe
+
+- **Edit the clone, never the installed files.** `./install.sh` copies the clone into `~/.local/bin`, `~/.local/lib` and Herdr's `mods` folder. An edit made
+  to those copies is overwritten by the next install or `tether update` (the previous version is kept in `~/.tether-backups`, newest five).
+- **`tether update` never touches your clone**, committed or not: it writes only to those installed locations. Even with `--force` it replaces only
+  the *installed* copy of your work, so run `./install.sh` from the clone again to carry on testing.
+- **tether will not update over a clone's install.** `./install.sh` run from a git clone remembers that (`~/.local/state/tether/dev-install`).
+  While that is so, `tether update` refuses (add `--force` to install the release anyway), Settings → Updates says "installed from a clone"
+  without an Update button, and the gear gets no blue dot. Installing a release (the one-line command, or `tether update --force`) ends it. To update
+  your install, `git pull` in the clone and run `./install.sh` again.
+- Commit or stash before `git pull`, as usual: tether has no part in that.
+
 ## Day to day
 
 - **Tests:** `python3 -m unittest discover -s tests` (no Herdr or Claude needed; the installer tests use a throwaway `HOME` and a fake

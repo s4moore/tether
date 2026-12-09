@@ -209,20 +209,20 @@ export default class Settings extends View {
   updatesRow(t) {
     const u = this.upd;
     const busy = this.updating;
-    const title = !u ? "Checking for a new version…" : u.available ? `tether ${u.latest} is available` : u.latest ? `tether ${u.current} is up to date` : `tether ${u.current ?? ""}`;
+    const title = !u ? "Checking for a new version…" : u.clone ? `tether ${u.current}, installed from a clone` : u.available ? `tether ${u.latest} is available` : u.latest ? `tether ${u.current} is up to date` : `tether ${u.current ?? ""}`;
     const checked = sinceText(u?.checked);
     const detail = this.updNote
-      ?? (u?.error ? `Could not check: ${u.error}` : u?.available ? `You have ${u.current}. Updating installs the new release and keeps your links, backups and facts.` : checked ? `Last checked ${checked}.` : "Not checked yet.");
+      ?? (u?.clone ? `Update from the clone (${u.clone}): git pull, then ./install.sh. ${u.available ? `${u.latest} is the latest release.` : ""}` : u?.error ? `Could not check: ${u.error}` : u?.available ? `You have ${u.current}. Updating installs the new release and keeps your links, backups and facts.` : checked ? `Last checked ${checked}.` : "Not checked yet.");
     return h_flex().id("st-updates").px(14).py(11).gap(14).items_center()
       .child(v_flex().flex_1().min_w(0).gap(3)
         .child(h_flex().gap(8).items_center()
           .child(div().text_size(13).text_color(t.foreground).child(title))
-          .when(Boolean(u?.available), (el) => el.child(div().flex_none().size(7).rounded(4).bg(t.ansi4))))
+          .when(Boolean(u?.available && !u?.clone), (el) => el.child(div().flex_none().size(7).rounded(4).bg(t.ansi4))))
         .child(div().text_size(11.5).text_color(this.updNote?.startsWith("The update failed") ? t.blocked : t.dim).child(detail)))
       .child(h_flex().flex_none().gap(6)
         .child(pill(t, "up-check", "Check now", false, !busy, (_e, cx) => this.loadUpdate(cx, true)))
         .when(Boolean(u?.available && u?.notes), (el) => el.child(pill(t, "up-notes", "What's new", false, true, () => exec("/usr/bin/open", [u.notes]).catch(() => {}))))
-        .when(Boolean(u?.available), (el) => el.child(pill(t, "up-install", busy ? "Updating…" : "Update", true, !busy, (_e, cx) => this.installUpdate(cx)))));
+        .when(Boolean(u?.available && !u?.clone), (el) => el.child(pill(t, "up-install", busy ? "Updating…" : "Update", true, !busy, (_e, cx) => this.installUpdate(cx)))));
   }
 
   render() {

@@ -151,6 +151,43 @@ class UpdateInstall(TetherTestCase):
         self.assertIn("failed", str(code))
         self.assertIn("Herdr mods do not load", out)
 
+    def mark_clone(self, path=None):
+        path = path or self.dir   # any folder that exists
+        with open(os.path.join(self.dir, "dev-install"), "w") as f:
+            f.write(path + "\n")
+        return path
+
+    def test_an_install_from_a_clone_is_never_replaced_by_an_update_unless_forced(self):
+        clone = self.mark_clone()
+        out, run, code = self.run_update("-y")
+        self.assertIn(clone, str(code))
+        self.assertIn("--force", str(code))
+        run.assert_not_called()
+        out, run, code = self.run_update("-y", "--force")
+        self.assertEqual(code, 0)
+        run.assert_called_once()
+
+    def test_check_names_the_clone_instead_of_offering_an_update_and_json_carries_it(self):
+        clone = self.mark_clone()
+        with mock.patch.object(update.urllib.request, "urlopen", return_value=tag("99.0.0")):
+            text = self.check_text()
+            st = update.status()
+        self.assertIn("installed from a clone", text)
+        self.assertNotIn("run `tether update`", text)
+        self.assertEqual(st["clone"], clone)
+
+    def check_text(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            update.update_cmd(["--check"])
+        return out.getvalue()
+
+    def test_a_marker_for_a_clone_that_is_gone_is_ignored(self):
+        self.mark_clone(os.path.join(self.dir, "deleted"))
+        self.assertIsNone(update.dev_clone())
+        out, run, code = self.run_update("-y")
+        self.assertEqual(code, 0)
+
     def test_json_reports_whether_herdr_needs_a_restart(self):
         mods = os.path.join(self.dir, "mods")
         os.makedirs(mods)
