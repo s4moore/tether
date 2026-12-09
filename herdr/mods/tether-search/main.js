@@ -216,7 +216,10 @@ export default class TetherSearch extends View {
       // The first message is only a last resort: when the row has no explanation, quote or snippet of its own.
       .when(!r.quote && !r.why && !(r.snippets?.length > 0), (el) => el.child(div().text_size(11.5).text_color(t.muted).truncate()
         .child(r.title ? `“${r.title}”` : "(no first message found)")))
-      .child(div().text_size(10.5).text_color(t.dim).child(`${r.agent === "claude" ? "Claude" : "Copilot"} · ${ago(r.last_used)}${r.via_backup ? " · from the backup" : ""}`));
+      .child(div().text_size(10.5).text_color(t.dim).child(`${r.agent === "claude" ? "Claude" : "Copilot"} · ${ago(r.last_used)}${r.via_backup ? " · from the backup" : ""}`))
+      // a fork or a copy made by Continue repeats this conversation: it is listed here instead of as a separate result
+      .when(r.also?.length > 0, (el) => el.child(div().text_size(10.5).text_color(t.dim).truncate()
+        .child(`Also: ${r.also.map((a) => `${a.space}${a.tab && !/^\d+$/.test(a.tab) ? ` · ${a.tab}` : ""}`).join(", ")}`)));
     };
     const status = () => {
       if (this.busy) return `${this.busy} ${this.secs}s${this.secs >= 30 ? " (taking longer than usual; Esc closes the popup, the work stops being shown)" : ""}`;

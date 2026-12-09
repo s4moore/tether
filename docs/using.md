@@ -57,6 +57,12 @@ Type words or describe what you remember.
 - **Long sessions:** when Claude compacts a session it starts the next part with a summary of the earlier one. tether titles such a session by
   that summary's first line, counts the summary as a weak hint rather than as words you typed, and shows the AI ranker what the session is about
   instead of the boilerplate. tether's own "older messages were left out" note when you continue in the other agent is ignored the same way.
+- **Copies are listed once.** A fork, or a copy made by *Continue in the other agent*, repeats an earlier conversation: it shows under the best
+  matching one as **Also: …** instead of taking a place of its own. A copy counts when it records where it came from, or when it shares at
+  least 60% of what was typed. A fork that has since gone its own way (a different sub-task of the same project) stays a result of its own.
+- **Long conversations don't win by length.** How often a word occurs levels off and is judged against the conversation's length, so a short,
+  focused conversation outranks a huge one that mentions the word in passing.
+- **Titles say something.** A first message that is only a pasted path or link is passed over for the next one that says something.
 - Click a result to expand its matching text, with the matched words highlighted. **Open** puts the conversation back; an archived space
   is restored first. There is no whole-conversation read in the popup, the costliest step (`tether search --deep` stays on the command line).
 

@@ -128,6 +128,60 @@ class Searching(TetherTestCase):
         self.assertEqual(calls, [])
         self.assertEqual(json.loads(out.getvalue())["expanded"], [])
 
+    def test_a_long_conversation_does_not_win_just_by_being_long(self):
+        filler = "We went through the deployment pipeline step by step and compared the staging settings with production. " * 3
+        long_turns = [("user", "hi")] + [("assistant", f"{filler} the kafka consumer lag was checked again" if n % 7 == 0 else filler) for n in range(42)]
+        long_doc = self.transcript(SESSION, long_turns)
+        short_doc = self.transcript(SESSION2, [("user", "hi"), ("assistant", "the kafka consumer lag is high; kafka lag alerts fire")])
+        rows = search.lexical_rank(["kafka"], [self.doc(long_doc, "long"), self.doc(short_doc, "short")])
+        self.assertEqual([r["space"] for r in rows], ["short", "long"], "a short, focused conversation outranks a huge one that mentions it in passing")
+        self.assertGreater(rows[1]["score"], 0)
+
+    def test_forks_and_continued_copies_are_listed_once_with_the_others_under_also(self):
+        m1 = "why is the grafana dashboard for the billing consumer empty after the deploy"
+        m2 = "which datasource uid should the panels use for the staging environment now"
+        m3 = "and does the same apply to the production dashboard that the on-call team uses"
+        said = [("user", m1), ("assistant", "the datasource uid changed"), ("user", m2), ("assistant", "use the new one"), ("user", m3), ("assistant", "yes")]
+        a = self.transcript(SESSION, said + [("user", "can you fix the grafana dashboard datasource for me please")])
+        fork = self.transcript("33333333-4444-5555-6666-777777777777", said + [("user", "grafana dashboard: try the staging datasource instead of that")])
+        # a copy made by Continue: older messages left out and the assistant's turns carry tool notes, but what was typed is the same
+        copy = self.transcript("44444444-5555-6666-7777-888888888888",
+                               [("user", "[The first 2 messages of this conversation were left out when it was moved from claude to copilot.]"), ("assistant", "ok"),
+                                ("user", m2), ("assistant", "[used Bash: x] use the new one"), ("user", m3), ("assistant", "yes"),
+                                ("user", "can you fix the grafana dashboard datasource for me please")])
+        other = self.transcript("55555555-6666-7777-8888-999999999999", [("user", "grafana alerts for the payments service are noisy"), ("assistant", "tune the thresholds")])
+        docs = [self.doc(a, "Orig"), self.doc(fork, "Orig (fork)"), dict(self.doc(copy, "Orig"), tab="1 · copilot"), self.doc(other, "Other")]
+        rows = search.lexical_rank(["grafana", "dashboard"], docs)
+        self.assertEqual(len(rows), 2)
+        self.assertIn("Other", [r["space"] for r in rows])
+        family = next(r for r in rows if r["space"] != "Other")  # whichever of the three scored best heads the family
+        self.assertEqual(len(family["also"]), 2)
+        self.assertEqual(sorted({(family["space"], family["tab"])} | {(x["space"], x["tab"]) for x in family["also"]}),
+                         [("Orig", ""), ("Orig", "1 · copilot"), ("Orig (fork)", "")], "all three are accounted for")
+        self.assertNotIn("also", next(r for r in rows if r["space"] == "Other"))
+        self.assertEqual(len(search.lexical_rank(["grafana", "dashboard"], docs, limit=2)), 2, "copies do not use up the places of different conversations")
+        # a link that records where it came from is enough, even with little typed in common
+        only = dict(self.doc(copy, "Orig"), tab="1 · copilot", continued_from=SESSION)
+        self.assertEqual(len(search.lexical_rank(["grafana", "dashboard"], [self.doc(a, "Orig"), only])), 1)
+
+    def test_a_fork_that_has_gone_its_own_way_is_a_different_conversation_and_stays_listed(self):
+        base = [x for n in range(2) for x in (("user", f"shared kickoff message number {n} about the running balance statement project and its design"), ("assistant", "ok"))]
+        pdf = self.transcript(SESSION, base + [x for n in range(6) for x in
+                              (("user", f"pdf layout question {n}: how should the balance statement pdf lay out the account table"), ("assistant", "a"))])
+        email = self.transcript(SESSION2, base + [x for n in range(6) for x in
+                                (("user", f"email template question {n}: how should the balance statement email render the account table"), ("assistant", "b"))])
+        rows = search.lexical_rank(["balance", "statement"], [self.doc(pdf, "PDF"), self.doc(email, "Email")])
+        self.assertEqual(sorted(r["space"] for r in rows), ["Email", "PDF"])
+        self.assertTrue(all("also" not in r for r in rows))
+
+    def test_a_pasted_path_is_passed_over_for_a_first_message_that_says_something(self):
+        self.transcript(SESSION, [("user", "read /private/tmp/x/scratchpad/notes.md"), ("assistant", "ok"), ("user", "why does the grafana dashboard show nothing today")])
+        self.assertEqual(backups.session_title("claude", SESSION), "why does the grafana dashboard show nothing today")
+        self.transcript(SESSION2, [("user", "read /private/tmp/x/scratchpad/notes.md"), ("assistant", "ok"), ("user", "thanks")])
+        self.assertEqual(backups.session_title("claude", SESSION2), "read /private/tmp/x/scratchpad/notes.md", "nothing better: the first message stays")
+        self.assertTrue(backups._titleworthy("please check https://example.com/a/b and tell me what you think"))
+        self.assertFalse(backups._titleworthy("https://github.com/org/repo/tree/main/src"))
+
     def test_only_what_was_said_is_read(self):
         path = self.transcript(SESSION, [("user", "hello kafka"), ("assistant", "lag is the consumer")])
         self.assertEqual(search.readable_turns("claude", path), [("user", "hello kafka"), ("assistant", "lag is the consumer")])
@@ -214,7 +268,8 @@ class Searching(TetherTestCase):
         def fake(prompt, model):
             prompts.append(prompt)
             if "ranks" in prompt or "rank past" in prompt:
-                return 'Sure: [{"id": 2, "score": 90, "why": "alerts"}, {"id": 1, "score": 10, "why": "no"}]', 0.01
+                ids = {line.split("space: ")[1].split()[0]: int(line[1:line.index("]")]) for line in prompt.splitlines() if line.startswith("[")}
+                return f'Sure: [{{"id": {ids["B"]}, "score": 90, "why": "alerts"}}, {{"id": {ids["A"]}, "score": 10, "why": "no"}}]', 0.01
             return '{"score": 77, "why": "it matches", "quote": "grafana alerts"}', 0.02
         with mock.patch.object(ai, "ask_claude", side_effect=fake):
             ranked, cost = search.rank_with_ai("alerts question", rows, "sonnet")

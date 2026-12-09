@@ -196,52 +196,71 @@ def _clean(text, limit=90):
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def _titleworthy(text):
+    """Whether a first message tells one session from another: some prose beyond pasted paths and links ("read /tmp/x/notes.md" does not)."""
+    prose = [w for w in text.split() if not w.startswith(("/", "~", "http", "./", "../")) and "/" not in w and any(c.isalpha() for c in w)]
+    return len(prose) >= 4
+
+
 def session_title(agent, session):
-    """What you first asked in a session, to tell sessions apart in a list ('' if unknown).
-    Read from the agent's own copy, else from the backup. Only the start of the file is read."""
+    """What you first asked in a session, to tell sessions apart in a list ('' if unknown). The first message that says something: a pasted
+    path or link alone is passed over for the next one, and a session that starts with Claude's summary of an earlier part of itself is
+    titled by what the summary says it is about. Read from the agent's own copy, else from the backup. Only the start of the file is read."""
     for home in (None, os.path.join(backup_dir(), agent)):
+        fallback = ""  # the first plain message, used if none of them says much
         try:
-            if agent == "claude":
-                for path in store.session_paths("claude", session, home):
-                    if not path.endswith(".jsonl"):
-                        continue
-                    with open(path, errors="replace") as f:
-                        for _, line in zip(range(400), f):
-                            try:
-                                e = json.loads(line)
-                            except ValueError:
-                                continue
-                            if e.get("type") != "user":
-                                continue
-                            c = (e.get("message") or {}).get("content")
-                            if isinstance(c, list):
-                                c = next((p.get("text") for p in c if isinstance(p, dict) and p.get("type") == "text"), "")
-                            c = (c or "").strip()
-                            kind = core.carried_kind(c) if c else None
-                            if kind == "compaction":  # Claude's summary of the session so far: it says what the session is about
-                                gist = core.compaction_gist(c)
-                                if gist:
-                                    return _clean(gist)
-                            elif c and not kind and not c.startswith(("<", "Caveat:")):
-                                return _clean(c)
-            else:
-                for path in store.session_paths("copilot", session, home):
-                    events = os.path.join(path, "events.jsonl")
-                    if not os.path.isfile(events):
-                        continue
-                    with open(events, errors="replace") as f:
-                        for _, line in zip(range(400), f):
-                            try:
-                                e = json.loads(line)
-                            except ValueError:
-                                continue
-                            if e.get("type") == "user.message":
-                                c = ((e.get("data") or {}).get("content") or "").strip()
-                                if c and not core.carried_kind(c):
-                                    return _clean(c)
+            for message in _first_messages(agent, session, home):
+                kind = core.carried_kind(message)
+                if kind == "compaction":  # Claude's summary of the session so far: it says what the session is about
+                    gist = core.compaction_gist(message)
+                    if gist:
+                        return _clean(gist)
+                elif not kind and not message.startswith(("<", "Caveat:")):
+                    if _titleworthy(message):
+                        return _clean(message)
+                    fallback = fallback or message
         except OSError:
             continue
+        if fallback:
+            return _clean(fallback)
     return ""
+
+
+def _first_messages(agent, session, home):
+    """What the person said, in order, from the start of a session's file (a generator)."""
+    if agent == "claude":
+        for path in store.session_paths("claude", session, home):
+            if not path.endswith(".jsonl"):
+                continue
+            with open(path, errors="replace") as f:
+                for _, line in zip(range(400), f):
+                    try:
+                        e = json.loads(line)
+                    except ValueError:
+                        continue
+                    if e.get("type") != "user":
+                        continue
+                    c = (e.get("message") or {}).get("content")
+                    if isinstance(c, list):
+                        c = next((p.get("text") for p in c if isinstance(p, dict) and p.get("type") == "text"), "")
+                    c = (c or "").strip()
+                    if c:
+                        yield c
+    else:
+        for path in store.session_paths("copilot", session, home):
+            events = os.path.join(path, "events.jsonl")
+            if not os.path.isfile(events):
+                continue
+            with open(events, errors="replace") as f:
+                for _, line in zip(range(400), f):
+                    try:
+                        e = json.loads(line)
+                    except ValueError:
+                        continue
+                    if e.get("type") == "user.message":
+                        c = ((e.get("data") or {}).get("content") or "").strip()
+                        if c:
+                            yield c
 
 
 def backup_list():

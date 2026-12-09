@@ -107,7 +107,8 @@ def search_corpus(scopes):
         seen.add((agent, src))
         docs.append({"space_id": sid, "space": name or sid, "state": state, "agent": agent, "session": e["session"],
                      "src": src, "tab": e.get("tab_name") or "", "last_used": e.get("last_used") or "",
-                     "path": path, "via_backup": via_backup, "cwd": e.get("cwd") or ""})
+                     "path": path, "via_backup": via_backup, "cwd": e.get("cwd") or "",
+                     "continued_from": (e.get("continued_from") or {}).get("session") or ""})
 
     for sid, sp, _addr, e in store.all_links(data):
         state = "open" if live is not None and sid in live else "closed"
@@ -145,6 +146,59 @@ def _snippet(text, terms, width=260):
     return ("…" if start else "") + " ".join(text[start:start + width].split()) + ("…" if start + width < len(text) else "")
 
 
+BM25_K1, BM25_B = 1.2, 0.75
+COPY_OVERLAP = 0.6  # share of typed messages two conversations must have in common to count as copies (real copies: 0.6 to 0.96; forks that diverged: under 0.2)
+
+
+def _saturate(tf, length, avg_length):
+    """A term's weight from how often it occurs, with two limits: it levels off (the tenth mention adds little) and it is judged against the
+    conversation's length, so a long conversation does not win just by being long (a standard BM25 term)."""
+    return (BM25_K1 + 1) * tf / (tf + BM25_K1 * (1 - BM25_B + BM25_B * length / avg_length))
+
+
+def _said(turns):
+    """The longer things the person typed, normalised: what two copies of one conversation have in common."""
+    return {" ".join(t.split()).lower() for role, t in turns if role == "user" and not core.carried_kind(t) and len(t) >= 40}
+
+
+def group_copies(rows):
+    """A fork, or a copy made by Continue, repeats an earlier conversation: it records where it came from, or it shares what was typed. List
+    each such family once, as its best-scoring member, with the others under "also" (space, tab, agent), so copies do not take the places of
+    different conversations. rows are best first."""
+    parent = list(range(len(rows)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(a, b):
+        parent[max(find(a), find(b))] = min(find(a), find(b))  # the better-scoring row (the lower index) stays the head
+
+    by_session = {}
+    for i, r in enumerate(rows):
+        by_session[r["session"]] = by_session[r.get("src") or r["session"]] = i
+    said = [_said(r["_turns"]) for r in rows]
+    for i, r in enumerate(rows):
+        if r.get("continued_from") in by_session:
+            union(i, by_session[r["continued_from"]])
+        for k in range(i):  # copies share most of what was typed (a fork that has since gone its own way does not: that is a different conversation)
+            both = len(said[i] & said[k])
+            if both >= 2 and both >= COPY_OVERLAP * len(said[i] | said[k]):
+                union(i, k)
+    heads, out = {}, []
+    for i, r in enumerate(rows):
+        h = find(i)
+        if h == i:
+            heads[i] = r
+            out.append(r)
+        else:
+            heads[h].setdefault("also", []).append({"space": r["space"], "tab": r["tab"], "agent": r["agent"], "state": r["state"],
+                                                    "session": r["session"]})
+    return out
+
+
 def lexical_rank(terms, docs, limit=15):
     """Tier 1. Rows for the conversations that match, best first. A term counts as a substring (so
     "investig" finds "investigation"), rarer terms weigh more, words the user typed count extra, and
@@ -164,15 +218,17 @@ def lexical_rank(terms, docs, limit=15):
         for w in terms:
             if tf[w] or tfc[w]:
                 df[w] += 1
-        scored.append((d, turns, low, tf, tfu, tfc, carried))
+        length = sum(len(t) for (_, t), c in zip(turns, carried) if not c) or 1
+        scored.append((d, turns, low, tf, tfu, tfc, carried, length))
+    avg_length = sum(s[-1] for s in scored) / len(scored) if scored else 1
     rows = []
     phrase = " ".join(terms)
     pairs = [" ".join(terms[i:i + 2]) for i in range(len(terms) - 1)]
-    for d, turns, low, tf, tfu, tfc, carried in scored:
+    for d, turns, low, tf, tfu, tfc, carried, length in scored:
         idf = {w: math.log(1 + n / (1 + df[w])) for w in terms}
-        score = sum(idf[w] * (1 + math.log(tf[w])) for w in terms if tf[w])
+        score = sum(idf[w] * _saturate(tf[w], length, avg_length) for w in terms if tf[w])
         score += sum(0.4 * idf[w] for w in terms if not tf[w] and tfc[w])  # only in the recap: a weak hint, not a match
-        score += sum(0.5 * idf[w] * (1 + math.log(tfu[w])) for w in terms if tfu[w])
+        score += sum(0.5 * idf[w] * _saturate(tfu[w], length, avg_length) for w in terms if tfu[w])
         joined = "\n".join(x for (_, x), c in zip(low, carried) if not c)
         if len(terms) > 1 and phrase in joined:
             score += 2 * sum(idf.values())
@@ -186,8 +242,9 @@ def lexical_rank(terms, docs, limit=15):
                     for i in ranked_turns[:3] if any(_term_re(w).search(low[i][1]) for w in terms)]
         rows.append(dict(d, score=score, snippets=snippets, chars=sum(len(t) for _, t in turns), _turns=turns))
     rows.sort(key=lambda r: -r["score"])
+    rows = group_copies(rows)
     top = rows[0]["score"] if rows else 1
-    for r in rows:
+    for r in rows[:limit]:
         r["score"] = round(100 * r["score"] / top)
         r["title"] = backups.session_title(r["agent"], r["src"])
     return rows[:limit]
@@ -365,6 +422,8 @@ def search_cmd(args):
     for r in out:
         print(f"{r['score']:>3}  {r['space']} / {r['tab'] or '-'}  [{r['state']}, {r['agent']}]  {ago(r['last_used']) if r['last_used'] else ''}")
         print(f"     {r['title'] or '(no first message found)'}")
+        if r.get("also"):
+            print("     also: " + ", ".join(a["space"] + (f" · {a['tab']}" if a["tab"] and not a["tab"].isdigit() else "") for a in r["also"]))
         if r.get("why"):
             print(f"     why: {r['why']}")
         if r.get("quote"):
