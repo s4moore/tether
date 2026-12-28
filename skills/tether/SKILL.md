@@ -1,6 +1,7 @@
 ---
 name: tether
-description: Persistent agent sessions per herdr-app space (tether). Use when the user mentions herdr, herdr spaces, tether, linking or resuming a Claude/Copilot session to a space or terminal, restoring a space after a restart, a session surviving a restart, or when running inside a herdr terminal ($HC_TERMINAL_ID is set) and asked to link, unlink, list or inspect sessions. Also use when the user refers to ANOTHER conversation, chat, thread, session or space ("the other chat", "in my Grafana space", "what we discussed in X", "check the X conversation for context"): find it with tether list / tether search and read it with tether read.
+description: >-
+  Persistent agent sessions per herdr-app space (tether). Use when the user mentions herdr, herdr spaces, tether, linking or resuming a Claude/Copilot session to a space or terminal, restoring a space after a restart, a session surviving a restart, or when running inside a herdr terminal ($HC_TERMINAL_ID is set) and asked to link, unlink, list or inspect sessions. Also use when the user refers to ANOTHER conversation, chat, thread, session or space ("the other chat", "in my Grafana space", "what we discussed in X", "check the X conversation for context"); find it with tether list / tether search and read it with tether read.
 ---
 
 # tether

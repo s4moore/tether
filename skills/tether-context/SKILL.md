@@ -1,6 +1,7 @@
 ---
 name: tether-context
-description: The user's stored context: where their repositories and folders live, their stack and tools, how their services connect, commands that worked. Use when you need such a fact (where is X, which repo or service does Y, how do we deploy or query Z) before searching the machine or asking, and when the user asks you to remember a durable fact about their environment.
+description: >-
+  The user's stored context, meaning where their repositories and folders live, their stack and tools, how their services connect, commands that worked. Use when you need such a fact (where is X, which repo or service does Y, how do we deploy or query Z) before searching the machine or asking, and when the user asks you to remember a durable fact about their environment.
 ---
 
 # tether-context

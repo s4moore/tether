@@ -55,6 +55,22 @@ class DocsStayInSync(unittest.TestCase):
             hit = banned.search(read(*rel.split("/")))
             self.assertIsNone(hit, f"{rel} contains {hit.group(0) if hit else ''!r}")
 
+    def test_skill_frontmatter_is_valid_yaml(self):
+        """Copilot parses a skill's frontmatter strictly: a plain (unquoted) value holding ": " or " #" is not valid YAML, and the skill is dropped.
+        Claude is lenient, so this only shows up in Copilot. Long values use a block scalar (>-) or quotes."""
+        for name in sorted(os.listdir(os.path.join(ROOT, "skills"))):
+            text = read("skills", name, "SKILL.md")
+            head = text.split("---\n")[1]
+            for line in head.splitlines():
+                m = re.match(r"^([a-z-]+):\s*(.*)$", line)
+                self.assertTrue(m or line.startswith((" ", "\t")), f"skills/{name}: unexpected frontmatter line {line!r}")
+                if not m:
+                    continue
+                value = m.group(2)
+                if value and value[0] not in "\"'>|[{":
+                    self.assertNotIn(": ", value, f"skills/{name}: '{m.group(1)}' is a plain YAML value containing ': ' (use >- or quotes)")
+                    self.assertNotIn(" #", value, f"skills/{name}: '{m.group(1)}' is a plain YAML value containing ' #' (use >- or quotes)")
+
     def test_generated_help_is_current(self):
         out = subprocess.run([sys.executable, os.path.join(ROOT, "bin", "tether"), "--help"],
                              capture_output=True, text=True).stdout
